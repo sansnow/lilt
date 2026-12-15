@@ -1,0 +1,208 @@
+# Lilt
+
+Lilt is a music player for the Linux terminal. Browse cover art, organize playlists and play local music with mpv. Search YouTube and queue downloads while listening. Local playback works offline and needs no MPD setup.
+
+## First listen
+
+```sh
+lilt
+lilt "artist name"
+lilt ~/Music/Album
+lilt song.flac another.mp3
+lilt mix.m3u8
+lilt --add ~/Downloads/Music
+```
+
+On first launch Lilt looks for your desktop Music directory, usually `~/Music`. Press **a** for the file picker. **Enter** opens a folder, **Space** imports a selection and **/** lets you type a path. You can also paste a path into the picker. Added folders are scanned recursively, then checked again at launch and with **R**.
+
+For path completion, press **a** then **/** and start typing, for example `~/Mu`. Choose a suggestion with **↑/↓** or **Ctrl+P/Ctrl+N**. **Tab** or **→** completes the name and shows the next folder's contents. Press **Enter** to import the completed path. Use **Ctrl+W** to remove the last component or **Ctrl+U** to clear the field. Suggestions include directories, supported audio files and M3U playlists. Type a leading dot to see hidden entries.
+
+Press **/** to filter the current view or **F** to search the entire library. Enter a few words in any order, move with ↑ and ↓, then press **Enter**. Playing a song from the library puts the visible list in the queue and starts at that song. **e** and **E** add music to the existing queue.
+
+Press **q** to save and exit. On your next launch, **Space** resumes the saved track and position. Passing a search or paths on the command line starts playback immediately. Use `--add` to import without opening the player.
+
+## Home
+
+Open Lilt without arguments, press **H**, or type `:home`. **1** goes straight to Tracks. **Jump back in** brings the current song and recent listens to the front. The shelf fills remaining spaces from liked songs, the queue and the library. **In rotation** ranks artists by recent listens. Before you have a listening history, Home shows artists by library track count.
+
+Use **← →** or **h l** to browse covers. Move down to recent searches and artists with **↓** or **j**, then press **Enter** to open a result. **Esc** returns to Home. Clicking a cover starts playback. Click the heart beside the song title to like that song, or click its cover to open Now Playing.
+
+Lilt saves the last eight confirmed library and YouTube searches locally. It skips pasted URLs and cancelled searches. Reopening a YouTube search runs it again online. Use `:clearsearches` to erase the saved searches. You can also type `:search Blue` to show local results without starting playback.
+
+## Random
+
+Press **o**, click **Random** in the player or sidebar, or use `:random`. Lilt builds a queue of up to 20 local songs and starts playing. Press **o** again while matching to cancel, or open **8** to see the queue. Starting a mix replaces the current queue and switches off shuffle and repeat-one so the chosen order plays through. Saved playlists stay intact.
+
+Lilt starts from the playing song after eight seconds, or from your most recent longer listen. With no history it uses the current track, a liked song or a song from your library. It looks for a shared artist, album, genre or playlist and favors liked tracks. It skips generic genre tags like “Music” and gives recently played songs lower priority.
+
+Lilt uses FFmpeg locally to compare short excerpts for bass, brightness, energy, dynamics and rhythm. It checks each candidate against the starting song and orders matches for smoother transitions. A sparse library can produce a short queue or just the starting song. The last 80 listens and a small set of measurements per analyzed track stay in the local library. No recordings or listening history are sent to a recommendation service.
+
+## Now Playing
+
+Press **f** or click the playing track in the bottom bar to fill the terminal with the cover, song and playback controls. Press **Esc** or **f** to return to your previous view and filter. **F11** also works if your terminal passes it through. In graphics terminals such as Kitty, Lilt renders large titles using your system fonts. Other terminals use wrapped text and block artwork.
+
+Click the playback icons or use **p** for previous, **n** for next, **Space** for play or pause, **s** for shuffle and **r** for repeat. **b** still goes back one track. **Ctrl+←** and **Ctrl+→** also skip tracks. Repeat cycles through off, all (∞) and one (1).
+
+The background takes its tint from the cover. Press **w** to cycle through **Wave**, **Sphere**, **Cube** and **Spectrum**. Open a specific visualizer directly with `:sphere`, `:wave`, `:cube` or `:spectrum`. **W** expands it across the terminal. Use **v** to hide or show it and **z** to toggle the cover. Lilt remembers your chosen visualizer and visibility settings.
+
+Wave sends pulses from the center along flowing strands. Sphere renders a rotating 3D globe of dots with a light source above the left side. It blends the current theme with colors sampled from the cover. Bass hits raise two peaks along its upper edge and higher frequencies ripple around the rim. Cube rotates in perspective and pulses with the beat. These modes respond to volume, mute and timed lyrics. A matching `Song.lrc` file or embedded synced lyrics show the current line above the timeline. Enhanced LRC timestamps such as `[00:05.00]<00:05.00>First <00:05.50>light` also highlight each word. Songs without timestamps still drive the visualizer through the audio.
+
+### Game and desktop audio
+
+Press **M** in Now Playing to follow your default desktop audio output, including games and other apps. Pause Lilt if you want to follow a game on its own. The visualizer then expands automatically. The playback buttons and volume keys still control Lilt. Change the game's volume in the game or your desktop mixer.
+
+This optional mode uses `parec` with PulseAudio or PipeWire's PulseAudio service. It reads the default output mix in memory and never requests the microphone, saves audio or sends it to Discord. Press **M** again to return to the song. Hiding the visualizer, exiting Now Playing or quitting stops monitoring. Lilt always starts with song audio.
+
+| Keys in Now Playing | Action |
+| --- | --- |
+| **Space** or **Enter** | Play or pause |
+| **w**, **W** | Switch visualizer, expand or shrink it |
+| **M**, **m** | Switch between song and desktop output, mute or unmute Lilt |
+| **p** or **b**, **n** | Previous or next track |
+| **h**, **l** or **←**, **→** | Seek five seconds. You can also drag the timeline |
+| **j**, **k** or **↓**, **↑** | Lower or raise the volume |
+| **L**, **Ctrl+P**, **i** | Like the playing track, add it to a playlist or see its tags |
+| **8**, **9** | Open the queue or lyrics |
+| **d**, **Y** | Download lyrics or find the song on YouTube |
+
+## Lyrics
+
+Press **9**, **Ctrl+L** or `:lyrics` to open Lyrics. Ghostty and other graphics terminals show the cover and playback controls alongside large, synchronized lyrics on a blurred version of the artwork. Terminals without graphics support use wrapped text, block artwork and the same playback keys. **z** hides the artwork.
+
+Click **Download lyrics** when a song has no lyrics, or press **d** in Lyrics or Now Playing. Lilt requests a match from [LRCLIB](https://lrclib.net/docs) in the background. No account or API key is needed. Only an explicit lookup sends song metadata (title, artist, album and duration when available). The audio stays on your computer.
+
+Lilt saves word or line timing in `Song.lrc`, or plain lyrics in `Song.txt`, beside the audio file. It keeps existing files intact. Lyrics appear immediately for the current song and load offline next time. If you skip during a lookup, the download stays with the original song. Click a timed line to seek, or use **j** and **k** to select one and **Enter** to jump. **Esc** resumes following playback after manual scrolling. Press **9** again or **Esc** while following playback to return to the previous view.
+
+## Discord Rich Presence
+
+Sharing starts **off**. Press **C** to turn it on or off. Lilt remembers your choice. Type `:discord` for connection status. Keep the Discord desktop client running with activity sharing enabled.
+
+During playback, Lilt sends the title, artist and playback times over [Discord's local RPC connection](https://docs.discord.com/developers/topics/rpc). For tracks downloaded through Lilt it can include the album and a public YouTube thumbnail URL. Local audio and cover files stay on your machine. Pausing, stopping, disabling sharing or quitting clears Lilt's activity. If the desktop client is closed, Lilt retries in the background while music plays.
+
+For maintainers, the build reads Lilt’s public numeric Application ID from [discord-app-id.txt](discord-app-id.txt). Override it at build time with `LILT_DISCORD_CLIENT_ID` or locally with `discord_client_id` in [config.example.toml](config.example.toml). Never include a token or secret.
+
+## Covers, thumbnails and themes
+
+Press **V** to switch between the cover grid and list. **T** switches to thumbnail rows from the grid, then toggles between thumbnails and plain rows. It also works in the queue, YouTube search, open playlists, download activity and installed music. **z** hides or restores artwork. Lilt remembers your choices across launches.
+
+Local rows show the cover from the audio file or its folder. With thumbnails on, visible YouTube results and pending downloads load previews from `i.ytimg.com` in the background. Lilt reuses installed artwork when available. A music note marks a loading or missing image.
+
+Press **t** to open the theme picker. Use **j** and **k** to preview colors, **Enter** to save and **Esc** to cancel. You can also enter a command directly in Lilt, such as `:theme One Dark` or `:colorscheme Nord`.
+
+| KURO palette | Mode | Command |
+| --- | --- | --- |
+| 黒 Kuro | Dark charcoal and ivory | `:KuroTheme kuro` |
+| 墨 Sumi | Dark blue ink | `:KuroTheme sumi` |
+| 苔 Moss | Dark woodland | `:KuroTheme moss` |
+| Paradise | Dark charcoal and muted accents | `:KuroTheme paradise` |
+| 紙 Paper | Light warm paper | `:KuroTheme paper` |
+| 霧 Mist | Light cool gray | `:KuroTheme mist` |
+
+The other built-in palettes are Catppuccin Mocha, Macchiato, Frappé and Latte, Tokyo Night and Tokyo Night Storm, Gruvbox Dark and Light, Nord, Kanagawa and Kanagawa Dragon, Everforest, Rosé Pine and Rosé Pine Dawn, Dracula, Solarized Dark and Light, One Dark, Ayu Dark and Monokai.
+
+Edit `~/.config/lilt/config.toml` (or `$XDG_CONFIG_HOME/lilt/config.toml`) and restart Lilt. [config.example.toml](config.example.toml) shows all the color keys. You can add multiple palettes and override just the colors you want.
+
+```toml
+download_dir = "~/Music/Lilt"
+parallel_downloads = 2
+
+[[themes]]
+name = "Storm"
+base = "Nord"
+accent = "#B5DFF2"
+playing = "#ABD8A9"
+```
+
+## YouTube and Downloads
+
+Press **Y** to search for the playing artist and title. Select the recording you want and press **Enter** to download it. Press **D** for progress.
+
+1. Press **y** and enter a song name, artist or YouTube URL. Use **/** for another search. A URL containing `list=` opens that playlist.
+2. Switch between **Songs** and **Playlists** with ← and →. Press **Enter** on a song to start downloading, or on a playlist to browse the tracks.
+3. Press **d** on a song or a playlist to download it. Inside a playlist, **d** downloads the selected song and **A** queues the whole playlist. Confirm a full playlist with **Enter**. **Esc** goes back.
+4. Press **D** to check **Activity**. Select a song or playlist and use **P** (Shift+P) to pause, resume or retry the selection. **x** cancels unfinished work. **Enter** on an unfinished song also toggles pause or retries a failed download. Use **Enter** to play a completed song or open the local playlist. Press **→** for **Installed**, which includes all indexed local music. Use **/** to filter it and **←** to return.
+
+Cancelling with **x** removes the entry and its partial files. Cancelling a playlist keeps finished music and songs still needed by other playlists. To start a cancelled download again, select it in YouTube search. On startup Lilt also clears cancelled entries from earlier versions.
+
+Downloads run while Lilt is open, including when you change views or play music. Quitting saves the queue. On the next launch unfinished jobs resume and paused jobs stay paused. Each song is downloaded once per video ID, even when multiple playlists share it. Completed files appear immediately in the library. The local playlist follows the source order. Radio mixes are limited to 100 entries because they can keep generating more tracks.
+
+Lilt uses yt-dlp and FFmpeg to save variable-bitrate MP3s with available tags and artwork. It keeps source metadata including title, artist, album, date, genre and track number when supplied. For missing album or track tags on a new playlist download, Lilt uses the playlist name and position. The channel and upload date can stand in for missing artist and release date. Some uploads have limited metadata.
+
+By default, music goes in the **Lilt** subfolder of your Music directory, usually `~/Music/Lilt`. Set `parallel_downloads` from 1 to 4. Lilt stages partial transfers under `.lilt-partial` and publishes finished audio without overwriting other files. If the configuration is invalid, downloads wait until you fix it and restart. Select a failed transfer to see the error. Check your connection, yt-dlp, Node.js and FFmpeg, then press **Enter**. Unavailable, private or restricted videos may fail.
+
+Search terms and URLs are sent to YouTube via yt-dlp. Lilt ignores external yt-dlp configuration. Only download music you have permission to save.
+
+## Controls
+
+| Keys | Action |
+| --- | --- |
+| **H**, **/** or **F** | Home, filter the current view, search the library |
+| **Ctrl+L**, **Q** | Lyrics, Queue |
+| **1** through **9** | Tracks, Albums, Artists, Genres, Folders, Playlists, Liked, Queue, Lyrics |
+| **gt**, **gT**, **Tab**, **Shift+Tab** | Next or previous view |
+| **h j k l** | Move left, down, up or right in the grid. In local lists **h** goes back and **l** opens or plays the selection. Online, **h** and **l** switch panels |
+| **gg**, **G**, **0**, **$** | Jump to first or last item, or the start or end of a grid row |
+| **Ctrl+D**, **Ctrl+U** | Move down or up half a page |
+| **Ctrl+F**, **Ctrl+B**, **PgDn**, **PgUp** | Move down or up one page |
+| **:theme**, **:help**, **:q** | Open themes, show shortcuts or quit |
+| **f**, **F11**, **:now** | Open Now Playing |
+| **C**, **:discord** | Toggle Discord sharing, check status |
+| **o**, **Ctrl+R**, **:random** | Start a personalized mix or cancel matching |
+| **Enter**, **A** | Open a group or play a song. A plays a whole group |
+| **Esc**, **Backspace** | Clear the filter or leave a group |
+| **Space**, **X** | Play or pause, stop |
+| **p n**, **[ ]** | Previous or next track, seek five seconds |
+| **← →** | Move across the grid, switch online panels or seek in the local list |
+| **y**, **D** | YouTube search, downloads |
+| **+ −**, **m** | Adjust volume, toggle mute |
+| **s**, **r** | Shuffle, cycle repeat through off, all and one |
+| **L**, **i**, **S** | Like the selection, inspect tags, cycle sort order |
+| **e**, **E** | Append to the queue, play next |
+| **J K**, **d**, **c** | Move a track down or up in a queue or playlist, remove, clear the queue |
+| **Ctrl+P** or **Insert**, **P** | Add the selection or the entire queue to a playlist. In download activity **P** controls transfers |
+| **N**, **w**, **x** | Create a playlist, rename it, export the view or selected group to M3U |
+| **V**, **T**, **z**, **v**, **t** | Switch grid/list, toggle thumbnails, toggle artwork, toggle visualizer, preview themes |
+| **?**, **q** | Show shortcuts, save and quit |
+
+Lilt draws its own input caret and keeps the terminal cursor parked during repainting. This lets you keep cursor trail shaders enabled in Ghostty.
+
+For named commands, try `:play`, `:pause`, `:previous`, `:next`, `:volume 60`, `:like`, `:playlist`, `:shuffle`, `:repeat` or `:queue`.
+
+Click a sidebar item, cover, track, playback button, volume bar or timeline. Scroll to move the selection. Right-click goes back. Linux media keys and MPRIS clients such as `playerctl -p lilt play-pause` work on a desktop session bus.
+
+## Files and privacy
+
+- Lilt indexes files in place. It stores its catalog, queue, playlists, transfer history and preferences in `$XDG_DATA_HOME/lilt/library.json`, normally `~/.local/share/lilt/library.json`. Only one player can write to a library at once.
+- **d** removes the selected entry from Queue, Liked or an open playlist. Deleting a playlist or removing a song from the library asks for confirmation. Removing from the library also removes that song from playlists and the queue. Your audio file stays on disk. Import it again to undo the library exclusion.
+- Open an M3U or M3U8 file directly to import a playlist. Relative paths are resolved from that file. Lilt skips remote URLs. Export writes absolute paths and refuses to overwrite an existing file.
+- MP3, FLAC, WAV, M4A, Ogg, Opus, AAC, AIFF and other local formats play through mpv. Tag support varies by format. Lilt reads embedded covers and nearby images such as `cover.jpg`, `folder.png` or `Song.webp` alongside `Song.mp3`.
+- You can also supply your own `Song.lrc` or `Song.txt` next to `Song.mp3`. Lilt reads embedded text lyrics too.
+- Song visualization uses a separate FFmpeg decode of the selected file. Desktop output monitoring requires an explicit **M** in Now Playing. Disable analysis with **v**.
+
+## Build and test
+
+Install Rust and mpv. For the YouTube features use a current [yt-dlp](https://github.com/yt-dlp/yt-dlp), Node.js, FFmpeg with MP3 encoding and ffprobe. FFmpeg also powers the visualizer. For a user-local install with `cargo install`, put `~/.cargo/bin` on your PATH.
+
+```sh
+cargo build --release --locked
+./target/release/lilt
+# Optional user-local install
+cargo install --path . --locked
+```
+
+Use a UTF-8 terminal. Try 140 × 44 for a spacious grid, or 80 × 24 for a compact view. The sidebar collapses on small terminals. Use **Tab** to change views. Graphics support is detected on startup, with a Unicode block fallback.
+
+| Environment variable | Effect |
+| --- | --- |
+| `LILT_ART=blocks` | Skip terminal image detection and use Unicode covers |
+| `LILT_COLOR=always` or `never` | Override automatic handling of `NO_COLOR` |
+| `LILT_NO_MPRIS=1` | Disable desktop media controls and metadata sharing |
+| `LILT_AO=null` | Run mpv silently for testing |
+
+```sh
+cargo fmt --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
+```
+
+Tests create temporary audio files and use mpv's null output. The Discord tests use a private simulated client. The suite never plays sound, changes your collection or publishes to your profile.

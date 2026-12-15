@@ -1,0 +1,24 @@
+# Restart Lilt after editing. By default downloads go under your Music directory.
+# download_dir = "~/Music/Lilt"
+parallel_downloads = 2  # 1 to 4
+
+# Optional override for the public Discord ID bundled with a build.
+# Use your own public Application ID. Keep this above any [[themes]] sections.
+# discord_client_id = "YOUR_NUMERIC_APPLICATION_ID"
+
+# Press t to preview this palette. Omit a color to inherit it from the base.
+# Add another [[themes]] section for each additional palette.
+[[themes]]
+name = "Midnight"
+base = "Tokyo Night"
+background = "#10141C"
+sidebar = "#0B0E14"
+separator = "#303846"
+# border = "#454F60"
+# selection = "#233143"
+text = "#E5EBF3"
+subtext = "#BAC5D5"
+muted = "#8996AD"
+accent = "#84C7F4"
+playing = "#A1D6A4"
+heart = "#F28EA8"
