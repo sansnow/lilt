@@ -30,6 +30,9 @@ impl Resolver {
         let process = Process::spawn(command().args([
             "--no-playlist",
             "--skip-download",
+            // Test the selected format before handing its URL to mpv. A
+            // listed stream can be unavailable even when search succeeds.
+            "--check-formats",
             "--get-url",
             "-f",
             "bestaudio[protocol=https]/best[protocol=https]",
