@@ -1,9 +1,14 @@
+mod catalog;
+pub use catalog::{display_artist, display_title};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     fs::{self, File},
     io::{BufWriter, Write},
     path::{Path, PathBuf},
-    sync::mpsc::{self, Receiver},
+    sync::{
+        OnceLock,
+        mpsc::{self, Receiver},
+    },
     thread,
 };
 
@@ -120,6 +125,13 @@ pub struct Library {
     pub discord_enabled: bool,
     pub show_art: bool,
     excluded: HashSet<PathBuf>,
+    // Derived grouping only. Never persist inferred tags or generated playlists.
+    #[serde(skip)]
+    catalog: OnceLock<catalog::Catalog>,
+    #[serde(skip)]
+    pub(crate) artist_mixes: OnceLock<BTreeMap<String, Vec<PathBuf>>>,
+    #[serde(skip)]
+    pub(crate) album_mixes: OnceLock<BTreeMap<String, Vec<PathBuf>>>,
 }
 
 impl Default for Library {
@@ -149,6 +161,9 @@ impl Default for Library {
             discord_enabled: false,
             show_art: true,
             excluded: Default::default(),
+            catalog: Default::default(),
+            artist_mixes: Default::default(),
+            album_mixes: Default::default(),
         }
     }
 }
@@ -205,7 +220,7 @@ impl Library {
             .iter()
             .chain(&db.liked)
             .chain(db.playlists.values().flatten())
-            .any(|p| !db.tracks.contains_key(p))
+            .any(|p| db.track(p).is_none())
         {
             bail!(
                 "Missing track data in {}. The library was left untouched",
@@ -240,11 +255,22 @@ impl Library {
         Ok(())
     }
 
+    pub fn track(&self, path: &Path) -> Option<&Track> {
+        self.tracks.get(path)
+    }
+
     pub fn current_path(&self) -> Option<&PathBuf> {
         self.current.and_then(|i| self.queue.get(i))
     }
 
+    fn invalidate_groups(&mut self) {
+        self.catalog.take();
+        self.artist_mixes.take();
+        self.album_mixes.take();
+    }
+
     pub fn forget(&mut self, path: &Path) {
+        self.invalidate_groups();
         self.tracks.remove(path);
         for job in &mut self.jobs {
             if job.path().is_some_and(|p| p == path) {
@@ -338,6 +364,9 @@ impl Library {
 
     pub fn merge(&mut self, scan: Scan, explicit: bool) -> Vec<PathBuf> {
         self.roots.extend(scan.roots);
+        if !scan.updated.is_empty() {
+            self.invalidate_groups();
+        }
         self.tracks.extend(scan.updated);
         if explicit {
             for p in &scan.found {
@@ -531,30 +560,4 @@ pub fn export_m3u(path: &Path, tracks: &[PathBuf]) -> Result<()> {
     }
     out.flush()?;
     Ok(())
-}
-
-// The artist already has its own line. Keep the original title in tags and details.
-pub fn display_title(track: &Track) -> &str {
-    let mut title = track.title.as_str();
-    if let Some(rest) = title.strip_prefix(&track.artist)
-        && let Some(song) = [" - ", " – ", " — "]
-            .iter()
-            .find_map(|sep| rest.strip_prefix(sep))
-        && !song.trim().is_empty()
-    {
-        title = song.trim();
-    }
-    for suffix in [
-        " [Official Video]",
-        " (Official Video)",
-        " (Official Music Video)",
-        " [Official Music Video]",
-    ] {
-        if let Some(short) = title.strip_suffix(suffix)
-            && !short.trim().is_empty()
-        {
-            return short.trim_end();
-        }
-    }
-    title
 }

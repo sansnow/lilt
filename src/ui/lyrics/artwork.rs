@@ -96,7 +96,7 @@ impl Renderer {
         verse: &Verse,
         hits: &mut Hits,
     ) -> bool {
-        let Some(track) = app.featured().and_then(|p| app.db.tracks.get(p)) else {
+        let Some(track) = app.featured().and_then(|p| app.db.track(p)) else {
             return false;
         };
         let req = Request {
@@ -105,7 +105,7 @@ impl Renderer {
                 size: f.area().as_size(),
                 show_art: app.db.show_art,
                 title: clip(library::display_title(track), 180),
-                artist: clip(&track.artist, 160),
+                artist: clip(library::display_artist(track), 160),
             },
             playback: Playback {
                 elapsed: app.visual_time().max(0.) as u32,

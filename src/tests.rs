@@ -1020,3 +1020,61 @@ fn transport_and_playlist_keys_work_across_views() {
     key(&mut app, Esc);
     assert_eq!(app.view.tab, Tab::Home);
 }
+
+#[test]
+fn switching_local_tabs_keeps_the_filtered_item_after_library_changes() {
+    let (_temp, db) = library();
+    let mut app = App::new(db).unwrap();
+    type_keys(&mut app, "3/bl");
+    key(&mut app, Enter);
+    key(&mut app, Down);
+    let selected = app.view.track().cloned().unwrap();
+    type_keys(&mut app, "81");
+    app.db.tracks.get_mut(&selected).unwrap().title = "A different title".into();
+    type_keys(&mut app, "3");
+    assert_eq!(app.view.group.as_deref(), Some("Blue"));
+    assert_eq!(app.view.track(), Some(&selected));
+    key(&mut app, Esc);
+    assert_eq!(app.view.query, "bl");
+    type_keys(&mut app, "9H3");
+    assert_eq!(app.view.query, "bl");
+}
+
+#[test]
+fn automatic_playlists_play_and_copy_but_never_edit_a_saved_playlist() {
+    let (_dir, mut db) = library();
+    db.playlists
+        .insert("Blue".into(), db.tracks.keys().cloned().collect());
+    let saved = db.playlists.clone();
+    let mut app = App::new(db).unwrap();
+    key(&mut app, Char('6'));
+    app.view.cursor = app
+        .view
+        .rows
+        .iter()
+        .position(|r| r.name.as_deref() == Some("Artist mixes"))
+        .unwrap();
+    key(&mut app, Enter);
+    assert_eq!(app.view.selected().unwrap().name.as_deref(), Some("Blue"));
+    let blue = app.selected_paths();
+    assert_eq!(blue.len(), 2);
+    app.key(KeyEvent::new(Char('p'), KeyModifiers::CONTROL))
+        .unwrap();
+    assert!(matches!(&app.dialog, Some(Dialog::Playlists(paths, _)) if paths == &blue));
+    key(&mut app, Esc);
+    key(&mut app, Char('A'));
+    assert_eq!(app.db.queue, blue);
+    key(&mut app, Enter);
+    assert_eq!(app.view.all(), blue);
+    for command in ['w', 'd', 'J'] {
+        assert!(app.key(KeyEvent::from(Char(command))).is_err());
+        assert!(app.dialog.is_none());
+    }
+    assert_eq!(app.db.playlists, saved);
+    key(&mut app, Esc);
+    key(&mut app, Esc);
+    assert_eq!(
+        app.view.selected().unwrap().name.as_deref(),
+        Some("Artist mixes")
+    );
+}

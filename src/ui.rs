@@ -490,7 +490,7 @@ impl Ui {
 
     fn art(&mut self, f: &mut Frame, app: &App, r: Rect, t: Theme) {
         let Some(path) = app.featured() else { return };
-        let Some(song) = app.db.tracks.get(path) else {
+        let Some(song) = app.db.track(path) else {
             return;
         };
         let h = (r.width / 2).min(r.height - 3);
@@ -505,13 +505,17 @@ impl Ui {
                 state,
             );
         }
+        self.hits.push((rect, Click::Key(Char('f'))));
         let y = rect.bottom() + 1;
         put(
             f,
             r.x,
             y,
             r.width,
-            &song.album,
+            app.db
+                .credit(path)
+                .album_title()
+                .unwrap_or_else(|| library::display_title(song)),
             Style::new().fg(t.fg).bold(),
         );
         let info = format!(
@@ -625,7 +629,13 @@ impl Ui {
                 album,
                 header,
                 album_w - 1,
-                if group { "Tracks" } else { "Album" },
+                if view.tab == Tab::Playlists && view.grouped() && view.mix_label().is_none() {
+                    "Contents"
+                } else if group {
+                    "Tracks"
+                } else {
+                    "Album"
+                },
                 sort(Sort::Album),
             );
         }
@@ -705,24 +715,45 @@ impl Ui {
                     album,
                     y,
                     album_w - 1,
-                    &row.paths.len().to_string(),
+                    &row.mix_count.map_or_else(
+                        || row.paths.len().to_string(),
+                        |n| format!("{n} mix{}", if n == 1 { "" } else { "es" }),
+                    ),
                     fg(t.sub),
                 );
             } else if let Some(path) = row.first()
-                && let Some(s) = app.db.tracks.get(path)
+                && let Some(s) = app.db.track(path)
             {
                 if app.db.liked.contains(path) {
                     put(f, start - 2, y, 1, "♥", fg(t.love));
                 }
-                put(f, start, y, title_w - 1, &s.title, title_style);
+                put(
+                    f,
+                    start,
+                    y,
+                    title_w - 1,
+                    library::display_title(s),
+                    title_style,
+                );
                 if artist_w > 0 {
-                    put(f, artist, y, artist_w - 1, &s.artist, fg(t.sub));
+                    put(
+                        f,
+                        artist,
+                        y,
+                        artist_w - 1,
+                        &app.db.credit(path).artist,
+                        fg(t.sub),
+                    );
                 }
-                if album_w > 0 {
-                    put(f, album, y, album_w - 1, &s.album, fg(t.sub));
+                if album_w > 0
+                    && let Some(name) = app.db.credit(path).album_title()
+                {
+                    put(f, album, y, album_w - 1, name, fg(t.sub));
                 }
             }
-            let length = if row.duration > 0. {
+            let length = if row.mix_count.is_some() {
+                "›".into()
+            } else if row.duration > 0. {
                 duration(row.duration.round())
             } else {
                 "–".into()

@@ -170,6 +170,35 @@ impl Grid {
     }
 }
 
+// Card and thumbnail modes share the same credits and mix counts.
+fn labels<'a>(
+    view: &crate::browser::Browser,
+    item: &'a crate::browser::Row,
+    track: Option<&'a library::Track>,
+) -> Option<(&'a str, String)> {
+    let Some(name) = &item.name else {
+        let song = track?;
+        return Some((
+            library::display_title(song),
+            library::display_artist(song).into(),
+        ));
+    };
+    if let Some(n) = item.mix_count {
+        return Some((name, format!("{n} mix{}", if n == 1 { "" } else { "es" })));
+    }
+    if (view.tab == Tab::Albums || view.mix_label() == Some("Album mixes"))
+        && let Some((title, artist)) = name.rsplit_once("  ·  ")
+    {
+        return Some((title, artist.into()));
+    }
+    let title = if view.tab == Tab::Folders {
+        name.rsplit('/').next().unwrap_or(name)
+    } else {
+        name
+    };
+    Some((title, format!("{} tracks", item.paths.len())))
+}
+
 impl Ui {
     pub(super) fn grid(&mut self, f: &mut Frame, app: &mut App, r: Rect, t: Theme) {
         let font = self.picker.font_size();
@@ -198,34 +227,47 @@ impl Ui {
             let img = Rect::new(x, y, g.w, g.h);
             let selected = n == view.cursor;
             let path = item.first();
-            let track = path.and_then(|p| app.db.tracks.get(p));
-            let current = path.is_some() && path == app.db.current_path();
+            let track = path.and_then(|p| app.db.track(p));
+            let current = !view.grouped() && path.is_some() && path == app.db.current_path();
             if !overlay {
                 if let Some(path) = path {
                     self.gallery
                         .render(f, img, Source::Local(path.clone()), &self.picker, t);
+                } else if item.mix_count.is_some() {
+                    let covers = item.mix_covers(&app.db);
+                    if covers.len() == 4 && img.height >= 4 {
+                        let (w, h) = (img.width / 2, img.height / 2);
+                        for (slot, path) in covers.into_iter().enumerate() {
+                            let (dx, dy) = (slot as u16 % 2, slot as u16 / 2);
+                            let tile = Rect::new(
+                                img.x + dx * w,
+                                img.y + dy * h,
+                                w + dx * (img.width % 2),
+                                h + dy * (img.height % 2),
+                            );
+                            self.gallery.render(
+                                f,
+                                tile,
+                                Source::Local(path.clone()),
+                                &self.picker,
+                                t,
+                            );
+                        }
+                    } else if let Some(path) = covers.first() {
+                        self.gallery.render(
+                            f,
+                            img,
+                            Source::Local((*path).clone()),
+                            &self.picker,
+                            t,
+                        );
+                    }
                 } else {
                     tint(f, img, t.layer);
                     center(f, img, y + g.h / 2, "♪", t.muted);
                 }
             }
-            let (title, subtitle) = if let Some(label) = &item.name {
-                let mut title = label.as_str();
-                if view.tab == Tab::Folders {
-                    title = title.rsplit('/').next().unwrap_or(title);
-                }
-                let sub = if view.tab == Tab::Albums
-                    && let Some(song) = track
-                {
-                    title = &song.album;
-                    song.album_artist.clone()
-                } else {
-                    format!("{} tracks", item.paths.len())
-                };
-                (title, sub)
-            } else if let Some(s) = track {
-                (s.title.as_str(), s.artist.clone())
-            } else {
+            let Some((title, subtitle)) = labels(view, item, track) else {
                 continue;
             };
             let details = Rect::new(x, y + g.h, g.w, 2);
@@ -238,7 +280,7 @@ impl Ui {
             let offset = if selected { 2 } else { 0 };
             let x0 = x + offset;
             let w = g.w - offset;
-            let liked = path.is_some_and(|p| app.db.liked.contains(p));
+            let liked = !view.grouped() && path.is_some_and(|p| app.db.liked.contains(p));
             let mark = if current { "▶ " } else { "" };
             let color = if current {
                 t.secondary
@@ -339,33 +381,18 @@ impl Ui {
                 highlight(f, row, t);
             }
             let path = item.first();
-            let track = path.and_then(|p| app.db.tracks.get(p));
-            let x = r.x + self.thumbnail(f, app, row, path.cloned().map(Source::Local), t);
+            let track = path.and_then(|p| app.db.track(p));
+            let cover = path
+                .cloned()
+                .or_else(|| item.mix_covers(&app.db).first().copied().cloned());
+            let x = r.x + self.thumbnail(f, app, row, cover.map(Source::Local), t);
             let current = !view.grouped()
                 && if view.tab == Tab::Queue {
                     app.db.current == Some(item.source)
                 } else {
                     path.is_some() && path == app.db.current_path()
                 };
-            let (title, subtitle) = if let Some(name) = &item.name {
-                if view.tab == Tab::Albums
-                    && let Some(track) = track
-                {
-                    (
-                        track.album.as_str(),
-                        format!("{}  ·  {} tracks", track.album_artist, item.paths.len()),
-                    )
-                } else {
-                    let title = if view.tab == Tab::Folders {
-                        name.rsplit('/').next().unwrap_or(name)
-                    } else {
-                        name
-                    };
-                    (title, format!("{} tracks", item.paths.len()))
-                }
-            } else if let Some(track) = track {
-                (track.title.as_str(), track.artist.clone())
-            } else {
+            let Some((title, subtitle)) = labels(view, item, track) else {
                 continue;
             };
             let color = if current {
@@ -399,13 +426,14 @@ impl Ui {
             put(f, x, y + 1, title_width, &subtitle, t.sub);
             if title_width < text_width
                 && let Some(track) = track
+                && let Some(path) = path
             {
                 put(
                     f,
                     x + title_width + 2,
                     y,
                     text_width - title_width - 2,
-                    &track.album,
+                    app.db.credit(path).album_title().unwrap_or(""),
                     t.sub,
                 );
                 if track.year > 0 {

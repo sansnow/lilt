@@ -182,6 +182,9 @@ impl Ui {
         } else {
             tab.label().to_string()
         };
+        if let Some(mixes) = app.view.mix_label() {
+            title = mixes.to_string();
+        }
         if let Some(name) = &app.view.group {
             title = format!("{title}  /  {name}");
         }
@@ -213,10 +216,11 @@ impl Ui {
             }
             Tab::Lyrics => app
                 .featured()
-                .and_then(|p| app.db.tracks.get(p))
+                .and_then(|p| app.db.track(p))
                 .map(|s| s.title.clone())
                 .unwrap_or_default(),
             _ if count == 0 => String::new(),
+            Tab::Playlists if app.view.grouped() => String::new(),
             _ => format!("{count}  ·  {}", total(app.view.duration)),
         };
         put(
@@ -248,7 +252,7 @@ impl Ui {
         let high = r.height >= 4;
         let y = r.y + u16::from(high);
         tint(f, r, t.layer);
-        let song = app.featured().and_then(|p| app.db.tracks.get(p));
+        let song = app.featured().and_then(|p| app.db.track(p));
         let playing = app.player.active && !app.player.paused;
         let now = duration(app.db.position);
         let len = song.map_or(0., |s| s.seconds);
@@ -283,17 +287,15 @@ impl Ui {
                 start,
                 y + 1,
                 left - start - 1,
-                song.map_or("Choose a track", |s| &s.artist),
+                song.map_or("Choose a track", library::display_artist),
                 t.accent,
             );
         }
         if r.height >= 5
             && let Some(song) = song
+            && let Some(path) = app.featured()
         {
-            let mut line = song.album.clone();
-            if song.year > 0 {
-                line.push_str(&format!("  ·  {}", song.year));
-            }
+            let line = app.db.credit(path).album_line(song.year);
             put(
                 f,
                 start,
@@ -506,15 +508,22 @@ impl Ui {
                 hints.push(("o", "Random", Char('o')));
                 hints.push(("Tab", "Views", KeyCode::Tab));
             }
-            if app.view.group.is_some() || !app.view.query.is_empty() {
+            if app.view.group.is_some()
+                || app.view.mix_label().is_some()
+                || !app.view.query.is_empty()
+            {
                 hints.push(("Esc", "Back", KeyCode::Esc));
             }
             if tab == Tab::Downloads {
                 hints.push(("←", "Activity", KeyCode::Left));
             }
+            let folder = app.view.selected().is_some_and(|r| r.mix_count.is_some());
             if app.view.grouped() {
-                hints.extend([("Enter", "Open", KeyCode::Enter), ("A", "Play", Char('A'))]);
-            } else if !app.db.tracks.is_empty() {
+                hints.push(("Enter", "Open", KeyCode::Enter));
+                if !folder {
+                    hints.push(("A", "Play", Char('A')));
+                }
+            } else if !app.view.rows.is_empty() {
                 hints.push(("Enter", "Play", KeyCode::Enter));
             }
             if app.db.current.is_some() {
@@ -529,14 +538,19 @@ impl Ui {
                     Char(' '),
                 ));
             }
-            if tab == Tab::Queue || (tab == Tab::Playlists && app.view.group.is_some()) {
+            if folder {
+                hints.push(("N", "New playlist", Char('N')));
+            } else if app.view.automatic() {
+                hints.extend([
+                    ("Ctrl+P", "Save", KeyCode::Insert),
+                    ("e", "Enqueue", Char('e')),
+                ]);
+            } else if tab == Tab::Queue || (tab == Tab::Playlists && app.view.group.is_some()) {
                 hints.extend([("J K", "Move", Char('J')), ("d", "Remove", Char('d'))]);
             } else {
                 hints.extend([
                     ("a", "Add", Char('a')),
-                    ("y", "YouTube", Char('y')),
-                    ("D", "Downloads", Char('D')),
-                    ("e", "Queue", Char('e')),
+                    ("e", "Enqueue", Char('e')),
                     ("Ctrl+P", "Playlist", KeyCode::Insert),
                     ("L", "Like", Char('L')),
                 ]);

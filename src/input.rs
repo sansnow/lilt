@@ -536,6 +536,7 @@ impl App {
     }
 
     fn remove(&mut self) -> Result<()> {
+        self.require_editable()?;
         let row = self
             .view
             .selected()
@@ -545,7 +546,11 @@ impl App {
             View::Liked => self.like()?,
             View::Playlists => {
                 if let Some(name) = &self.view.group {
-                    self.db.playlists.get_mut(name).unwrap().remove(row.source);
+                    self.db
+                        .playlists
+                        .get_mut(name)
+                        .context("Playlist no longer exists")?
+                        .remove(row.source);
                     self.view.rebuild(&self.db);
                     self.dirty = true;
                 } else if let Some(name) = &row.name {
@@ -801,8 +806,7 @@ impl App {
         if !ctrl && key.code == Char('H') {
             self.pending_g = false;
             self.fullscreen = false;
-            self.before_lyrics = None;
-            self.view.switch(View::Home, &self.db);
+            self.visit(View::Home);
             return Ok(());
         }
         if !ctrl && !self.pending_g && matches!(key.code, Char('f') | F(11)) {
@@ -822,17 +826,18 @@ impl App {
         if !ctrl && key.code == Char('Y') {
             let track = self
                 .featured()
-                .and_then(|p| self.db.tracks.get(p))
+                .and_then(|p| self.db.track(p))
                 .context("Choose a song first")?;
             let title = library::display_title(track);
-            let query = if track.artist == "Unknown artist" {
+            let artist = library::display_artist(track);
+            let query = if artist == "Unknown artist" {
                 title.to_owned()
             } else {
-                format!("{} {title}", track.artist.trim_end_matches(" - Topic"))
+                format!("{artist} {title}")
             };
             self.search.start(&query)?;
             self.fullscreen = false;
-            self.view.switch(View::YouTube, &self.db);
+            self.visit(View::YouTube);
             return Ok(());
         }
         if self.fullscreen && !ctrl {
@@ -985,12 +990,12 @@ impl App {
                 };
             }
             Char('y') => {
-                self.view.switch(View::YouTube, &self.db);
+                self.visit(View::YouTube);
                 if self.search.query.is_empty() {
                     self.dialog = Some(Dialog::Input(Prompt::YouTube, String::new()));
                 }
             }
-            Char('D') => self.view.switch(View::Downloads, &self.db),
+            Char('D') => self.visit(View::Downloads),
             Char('V')
                 if !matches!(
                     self.view.tab,
@@ -1015,7 +1020,7 @@ impl App {
             Char('R') => self.refresh(AfterScan::Refresh)?,
             Char('1'..='9') => {
                 if let Char(c) = key.code {
-                    self.view.switch(TABS[c as usize - '1' as usize], &self.db);
+                    self.visit(TABS[c as usize - '1' as usize]);
                 }
             }
             KeyCode::Tab | BackTab => {
@@ -1028,7 +1033,7 @@ impl App {
                 if tab == View::Lyrics {
                     self.lyrics_view();
                 } else {
-                    self.view.switch(tab, &self.db);
+                    self.visit(tab);
                 }
             }
             Char('/' | 'F') => {
@@ -1116,6 +1121,7 @@ impl App {
                 self.dialog = Some(Dialog::Playlists(paths, 0));
             }
             Char('w') if self.view.tab == View::Playlists => {
+                self.require_editable()?;
                 let name = self
                     .view
                     .group

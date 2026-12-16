@@ -162,7 +162,7 @@ impl Ui {
         put(f, 2, 1, 10, "‹  Lyrics", white);
         self.hits
             .push((Rect::new(1, 0, 11, 3), Click::Key(Char('9'))));
-        let song = app.featured().and_then(|p| app.db.tracks.get(p));
+        let song = app.featured().and_then(|p| app.db.track(p));
         let split = w >= 64 && h >= 17;
         let left = if split {
             Rect::new(3, 3, w * 2 / 5 - 5, h - 5)
@@ -206,7 +206,13 @@ impl Ui {
             song.map_or("Nothing playing", library::display_title),
             Style::new().fg(white).bold(),
         );
-        center(f, left, line + 1, song.map_or("", |s| &s.artist), dim);
+        center(
+            f,
+            left,
+            line + 1,
+            song.map_or("", library::display_artist),
+            dim,
+        );
         let y = if split { line + 3 } else { h - 3 };
         let time = duration(app.db.position);
         let seconds = song.map_or(0., |track| track.seconds);

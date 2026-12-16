@@ -92,10 +92,6 @@ impl Candidate {
     }
 }
 
-fn artist(track: &Track) -> &str {
-    track.artist.trim_end_matches(" - Topic").trim()
-}
-
 fn candidates(db: &Library, anchor: &Path) -> Vec<Candidate> {
     let seed = &db.tracks[anchor];
     let peers: HashSet<_> = db
@@ -116,37 +112,29 @@ fn candidates(db: &Library, anchor: &Path) -> Vec<Candidate> {
             *neighbors.entry(&pair[1 - i]).or_insert(0) += 1;
         }
     }
-    let seed_title = display_title(seed).to_lowercase();
+    let seed_credit = db.credit(anchor);
     let mut known = HashSet::new();
     let mut pool = vec![];
-    for (path, track) in &db.tracks {
+    for (path, track, credit) in db.indexed_tracks() {
         if path == anchor
             || Some(path) == db.current_path()
             || (seed.seconds > 80. && (1.0..35.).contains(&track.seconds))
         {
             continue;
         }
-        let same_artist = !matches!(artist(seed), "" | "Unknown artist" | "Various Artists")
-            && artist(seed).eq_ignore_ascii_case(artist(track));
-        let same_album = !matches!(seed.album.as_str(), "" | "Unknown album")
-            && !seed.album.starts_with("Mix - ")
-            && seed.album.eq_ignore_ascii_case(&track.album)
-            && !anchor
-                .parent()
-                .and_then(Path::file_name)
-                .is_some_and(|name| name == seed.album.as_str());
+        let same_artist = seed_credit.known_artist && seed_credit.artist == credit.artist;
+        let same_album = seed_credit.album.is_some() && seed_credit.album == credit.album;
         let genre = is_genre && seed.genre.eq_ignore_ascii_case(&track.genre);
         let playlist = peers.contains(path);
         let paired = neighbors.get(path).is_some_and(|n| *n >= 2);
-        let untagged = artist(seed) == "Unknown artist"
-            && artist(track) == "Unknown artist"
+        let untagged = seed_credit.artist == "Unknown artist"
+            && credit.artist == "Unknown artist"
             && anchor.parent() == path.parent();
         if !(same_artist || same_album || genre || playlist || paired || untagged) {
             continue;
         }
-        let title = display_title(track).to_lowercase();
-        if (same_artist && title == seed_title)
-            || !known.insert((artist(track).to_lowercase(), title))
+        if (same_artist && credit.sort_title == seed_credit.sort_title)
+            || !known.insert((&credit.artist, &credit.sort_title))
         {
             continue;
         }
@@ -266,7 +254,7 @@ impl App {
         let Some(path) = self.db.current_path() else {
             return;
         };
-        let duration = self.db.tracks[path].seconds;
+        let duration = self.db.track(path).map_or(0., |t| t.seconds);
         let threshold = if duration > 0. {
             (duration * 0.4).clamp(1., 20.)
         } else {
@@ -372,6 +360,26 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn random_and_artist_mixes_use_the_same_credit() {
+        let mut db = Library::default();
+        for (path, artist, title) in [
+            ("one", "Moon - Topic", "Glow"),
+            ("two", "MOON feat. River", "Sun"),
+            ("three", "Stars", "Rain"),
+        ] {
+            let mut t = Track::default();
+            t.artist = artist.into();
+            t.title = title.into();
+            t.album = "Greatest Hits".into();
+            db.tracks.insert(path.into(), t);
+        }
+        let pool = candidates(&db, Path::new("one"));
+        assert_eq!(pool.len(), 1);
+        assert_eq!(pool[0].path, Path::new("two"));
+        assert!(pool[0].strong);
+    }
 
     #[test]
     fn a_shared_playlist_cannot_override_a_bad_sound_match() {

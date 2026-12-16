@@ -389,7 +389,7 @@ impl Ui {
                 center(f, r, r.y + 2, note, t.sub);
             }
             Dialog::Details(path) => {
-                let Some(song) = app.db.tracks.get(path) else {
+                let Some(song) = app.db.track(path) else {
                     return;
                 };
                 let r = popup(f, 78, 16, "Track details", "Esc  Close", t);

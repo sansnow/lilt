@@ -51,7 +51,7 @@ In Add music, press / to type a path and Tab to complete it.
 Use h/j/k/l to move, t to preview themes or :KuroTheme sumi to apply Sumi.
 Press f for Now Playing and C to toggle Discord sharing.
 Use p/n for previous/next, s for shuffle, r for repeat and Ctrl+P for playlists.
-Press o for Random to play a mix based on recent listening.
+Press 6 for playlists and automatic artist and album mixes. Use o for Random.
 In Now Playing, w switches visualizers, W expands them and M follows desktop audio.
 Press d in Now Playing or Lyrics (9 or Ctrl+L) to fetch lyrics from LRCLIB.
 Press y to search YouTube, Y to find the playing song, D for downloads or ? for help.

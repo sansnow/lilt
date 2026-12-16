@@ -29,6 +29,14 @@ Use **← →** or **h l** to browse covers. Move down to recent searches and ar
 
 Lilt saves the last eight confirmed library and YouTube searches locally. It skips pasted URLs and cancelled searches. Reopening a YouTube search runs it again online. Use `:clearsearches` to erase the saved searches. You can also type `:search Blue` to show local results without starting playback.
 
+## Artist and album mixes
+
+Open **6** for Playlists. Your saved playlists come first. **Artist mixes** and **Album mixes** group recordings from your library automatically. **Enter** browses a folder or mix, **A** plays the selected mix, and **Esc** goes back. Press **Ctrl+P** on a mix to save an editable copy. You can still add individual songs from inside it.
+
+A mix appears when at least two distinct tracks match. Lilt sorts albums by disc and track number and skips duplicate downloads in automatic mixes. Scans, downloads and removals update the groups. **2** and **3** also include single-track albums and artists. Songs with missing or generic album labels appear under **Loose tracks**.
+
+Lilt groups variations in capitalization, common channel suffixes and guest credits. It keeps recording details such as live versions and remixes. Search still finds the original tags and filenames, and **i** shows the file details. Grouping leaves the music files and saved playlists untouched.
+
 ## Random
 
 Press **o**, click **Random** in the player or sidebar, or use `:random`. Lilt builds a queue of up to 20 local songs and starts playing. Press **o** again while matching to cancel, or open **8** to see the queue. Starting a mix replaces the current queue and switches off shuffle and repeat-one so the chosen order plays through. Saved playlists stay intact.

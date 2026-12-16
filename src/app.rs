@@ -8,7 +8,7 @@ use anyhow::{Result, bail};
 use rand::seq::SliceRandom;
 
 use crate::{
-    browser::{Browser, Tab},
+    browser::{Bookmark, Browser, TABS, Tab},
     input::Dialog,
     library::{Library, Repeat, Scan, Sort},
     media::Media,
@@ -41,6 +41,7 @@ pub struct App {
     pub discord_status: crate::discord::Status,
     pub view: Browser,
     pub before_lyrics: Option<(Browser, bool)>,
+    places: [Option<Bookmark>; TABS.len()],
     pub player: Player,
     pub media: Media,
     pub lookup: Option<crate::lyrics::Lookup>,
@@ -73,6 +74,7 @@ impl App {
             search: Default::default(),
             transfers: Default::default(),
             grid_cols: 1,
+            places: std::array::from_fn(|_| None),
             pending_g: false,
             fullscreen: false,
             expanded_viz: false,
@@ -99,6 +101,33 @@ impl App {
         };
         app.reset_order();
         Ok(app)
+    }
+
+    pub(crate) fn visit(&mut self, tab: Tab) {
+        let mut previous = std::mem::take(&mut self.view);
+        if previous.tab == Tab::Lyrics
+            && let Some((source, _)) = self.before_lyrics.take()
+        {
+            previous = source;
+        }
+        if matches!(
+            previous.tab,
+            Tab::Library
+                | Tab::Albums
+                | Tab::Artists
+                | Tab::Genres
+                | Tab::Folders
+                | Tab::Playlists
+                | Tab::Liked
+        ) {
+            let index = previous.tab.index();
+            self.places[index] = Some(Bookmark::save(previous));
+        }
+        if let Some(bookmark) = self.places[tab.index()].take() {
+            self.view = bookmark.restore(&self.db);
+        } else {
+            self.view.switch(tab, &self.db);
+        }
     }
 
     pub fn message(&mut self, text: impl Into<String>) {
@@ -368,6 +397,12 @@ impl App {
         let Some(row) = self.view.selected() else {
             bail!("No tracks selected")
         };
+        if row.mix_count.is_some()
+            && let Some(name) = row.name.clone()
+        {
+            self.view.open(name, &self.db);
+            return Ok(());
+        }
         if row.paths.is_empty() {
             bail!("This playlist is empty. Use Ctrl+P on a song to add it");
         }
@@ -518,7 +553,7 @@ impl App {
         let Some(i) = self.db.current else {
             return Ok(());
         };
-        let duration = self.db.tracks[&self.db.queue[i]].seconds;
+        let duration = self.db.track(&self.db.queue[i]).map_or(0., |t| t.seconds);
         let mut position = time.max(0.);
         if duration > 0. {
             position = position.min((duration - 0.1).max(0.));
@@ -621,7 +656,15 @@ impl App {
         Ok(())
     }
 
+    pub(crate) fn require_editable(&self) -> Result<()> {
+        if self.view.automatic() {
+            bail!("Automatic mixes follow the library. Use Ctrl+P on a mix to save a copy")
+        }
+        Ok(())
+    }
+
     pub fn reorder(&mut self, delta: isize) -> Result<()> {
+        self.require_editable()?;
         if !self.view.query.is_empty() {
             bail!("Clear search before reordering")
         }
@@ -648,7 +691,10 @@ impl App {
         } else if self.view.tab == Tab::Playlists
             && let Some(name) = &self.view.group
         {
-            self.db.playlists.get_mut(name).unwrap().swap(from, to);
+            let Some(list) = self.db.playlists.get_mut(name) else {
+                bail!("This playlist is no longer available");
+            };
+            list.swap(from, to);
         } else {
             bail!("Reorder tracks in Queue or a playlist");
         }

@@ -140,7 +140,7 @@ impl Ui {
             .take(app.page_size)
         {
             let Some(path) = item.first() else { continue };
-            let Some(track) = app.db.tracks.get(path) else {
+            let Some(track) = app.db.track(path) else {
                 continue;
             };
             let x = r.x + (n - view.offset) as u16 * (r.width - w) / (cols - 1);
@@ -176,7 +176,7 @@ impl Ui {
                 x + inset,
                 caption_y + 1,
                 w - inset,
-                &track.artist,
+                library::display_artist(track),
                 if playing { t.secondary } else { t.sub },
             );
             self.hits.push((card, Click::Row(n)));

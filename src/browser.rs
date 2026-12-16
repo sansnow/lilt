@@ -1,9 +1,10 @@
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashSet},
     path::{Path, PathBuf},
 };
 
-use crate::library::{Library, Sort, Track, clean};
+use crate::library::{Library, Sort, clean};
+use unicode_normalization::UnicodeNormalization;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
 pub enum Tab {
@@ -59,7 +60,31 @@ impl Tab {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mix {
+    Artists,
+    Albums,
+}
+
+impl Mix {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Artists => "Artist mixes",
+            Self::Albums => "Album mixes",
+        }
+    }
+}
+
+#[derive(Default)]
+struct Location {
+    cursor: usize,
+    offset: usize,
+    query: String,
+}
+
 pub struct Row {
+    pub mix_count: Option<usize>,
+    folder: Option<Mix>,
     pub name: Option<String>,
     pub paths: Vec<PathBuf>,
     pub source: usize,
@@ -67,6 +92,15 @@ pub struct Row {
 }
 
 impl Row {
+    pub fn mix_covers<'a>(&self, db: &'a Library) -> Vec<&'a PathBuf> {
+        self.folder
+            .into_iter()
+            .flat_map(|kind| db.mixes(kind).values())
+            .filter_map(|tracks| tracks.first())
+            .take(4)
+            .collect()
+    }
+
     pub fn first(&self) -> Option<&PathBuf> {
         self.paths.first()
     }
@@ -93,14 +127,19 @@ impl Home {
 
     fn tracks<'a>(&mut self, db: &'a Library) -> Vec<&'a PathBuf> {
         let mut frequency = BTreeMap::new();
+        let mut count = |path: &PathBuf| {
+            let credit = db.credit(path);
+            if credit.known_artist {
+                *frequency.entry(&credit.artist).or_insert(0) += 1;
+            }
+        };
         if db.recent.is_empty() {
-            for track in db.tracks.values() {
-                *frequency.entry(&track.artist).or_insert(0) += 1;
-            }
+            db.tracks.keys().for_each(&mut count);
         } else {
-            for track in db.recent.iter().filter_map(|p| db.tracks.get(p)) {
-                *frequency.entry(&track.artist).or_insert(0) += 1;
-            }
+            db.recent
+                .iter()
+                .filter(|path| db.tracks.contains_key(*path))
+                .for_each(&mut count);
         }
         self.artists = frequency
             .into_iter()
@@ -121,18 +160,16 @@ impl Home {
             .chain(db.liked.iter())
             .chain(db.queue.iter())
         {
-            if let Some(track) = db.tracks.get(path)
-                && seen.insert(path)
-            {
+            if db.track(path).is_some() && seen.insert(path) {
                 picks.push(path);
-                artists.insert(&track.artist);
+                artists.insert(&db.credit(path).artist);
                 if picks.len() == 24 {
                     return picks;
                 }
             }
         }
-        for (path, track) in &db.tracks {
-            if artists.insert(&track.artist) && seen.insert(path) {
+        for path in db.tracks.keys() {
+            if artists.insert(&db.credit(path).artist) && seen.insert(path) {
                 picks.push(path);
                 if picks.len() == 24 {
                     return picks;
@@ -161,8 +198,56 @@ pub struct Browser {
     pub offset: usize,
     pub duration: f64,
     pub lyric_scroll: Option<usize>,
-    parent_cursor: usize,
+    parent: Location,
+    mixes: Option<(Mix, Location)>,
     pub(crate) lyric_source: Option<PathBuf>,
+}
+
+// Keep only navigation state between tabs. Rebuild the rows from the current
+// library on return, resolving the highlighted item by identity after a rescan.
+pub(crate) struct Bookmark {
+    view: Browser,
+    name: Option<String>,
+    path: Option<PathBuf>,
+}
+
+impl Bookmark {
+    pub(crate) fn save(mut view: Browser) -> Self {
+        let name = view.selected().and_then(|row| row.name.clone());
+        let path = view.track().cloned();
+        view.rows = Vec::new();
+        view.from_home = false;
+        Self { view, name, path }
+    }
+
+    pub(crate) fn restore(self, db: &Library) -> Browser {
+        let mut view = self.view;
+        if view.tab == Tab::Playlists
+            && view.mixes.is_none()
+            && view
+                .group
+                .as_ref()
+                .is_some_and(|name| !db.playlists.contains_key(name))
+        {
+            view.switch(Tab::Playlists, db);
+            return view;
+        }
+        view.rebuild(db);
+        if let Some(name) = self.name {
+            if let Some(index) = view
+                .rows
+                .iter()
+                .position(|r| r.name.as_ref() == Some(&name))
+            {
+                view.cursor = index;
+            }
+        } else if let Some(path) = self.path
+            && view.track() != Some(&path)
+        {
+            view.focus(&path);
+        }
+        view
+    }
 }
 
 impl Browser {
@@ -202,24 +287,49 @@ impl Browser {
         }
     }
 
+    pub fn automatic(&self) -> bool {
+        self.mixes.is_some() || self.selected().is_some_and(|row| row.folder.is_some())
+    }
+
+    pub fn mix_label(&self) -> Option<&'static str> {
+        self.mixes.as_ref().map(|(kind, _)| kind.label())
+    }
+
     pub fn open(&mut self, group: String, db: &Library) {
-        self.parent_cursor = self.cursor;
-        self.group = Some(group);
-        self.query.clear();
+        let parent = Location {
+            query: std::mem::take(&mut self.query),
+            cursor: self.cursor,
+            offset: self.offset,
+        };
+        if let Some(kind) = self
+            .rows
+            .iter()
+            .find(|r| r.name.as_ref() == Some(&group))
+            .and_then(|r| r.folder)
+        {
+            self.mixes = Some((kind, parent));
+        } else {
+            self.parent = parent;
+            self.group = Some(group);
+        }
         self.cursor = 0;
         self.offset = 0;
         self.rebuild(db);
     }
 
     pub fn back(&mut self, db: &Library) {
-        if !self.query.is_empty() {
-            self.query.clear();
-            self.cursor = 0;
+        let location = if !self.query.is_empty() {
+            Location::default()
         } else if self.group.take().is_some() {
-            self.cursor = self.parent_cursor;
+            std::mem::take(&mut self.parent)
+        } else if let Some((_, location)) = self.mixes.take() {
+            location
         } else {
             return;
-        }
+        };
+        self.cursor = location.cursor;
+        self.offset = location.offset;
+        self.query = location.query;
         self.rebuild(db);
     }
 
@@ -246,41 +356,83 @@ impl Browser {
         }
     }
 
+    fn add_track(&mut self, path: &Path, source: usize, seconds: f64) {
+        self.duration += seconds;
+        self.rows.push(Row {
+            mix_count: None,
+            folder: None,
+            name: None,
+            paths: vec![path.to_owned()],
+            source,
+            duration: seconds,
+        });
+    }
+
     pub fn rebuild(&mut self, db: &Library) {
         self.rows.clear();
         self.duration = 0.;
-        let query = self.query.to_lowercase();
+        let query = self.query.nfkc().collect::<String>().to_lowercase();
         let terms = query.split_whitespace().collect::<Vec<_>>();
         let matches = |s: &str| {
             if terms.is_empty() {
                 return true;
             }
-            let lower = s.to_lowercase();
+            let lower = s.nfkc().collect::<String>().to_lowercase();
             terms.iter().all(|term| lower.contains(term))
         };
         if matches!(self.tab, Tab::Lyrics | Tab::YouTube) {
             return;
         }
         let ordered = matches!(self.tab, Tab::Queue | Tab::Playlists | Tab::Home);
+        let kind = self.mixes.as_ref().map(|(kind, _)| *kind);
         let mut groups: BTreeMap<String, Vec<&PathBuf>> = BTreeMap::new();
         let mut tracks: Vec<&PathBuf> = match self.tab {
             Tab::Home => self.home.tracks(db),
             Tab::Queue => db.queue.iter().collect(),
             Tab::Playlists => {
-                groups = db
-                    .playlists
-                    .iter()
-                    .map(|(k, v)| (k.clone(), v.iter().collect()))
-                    .collect();
+                let lists = kind.map_or(&db.playlists, |kind| db.mixes(kind));
+                if let Some(name) = &self.group {
+                    if let Some(list) = lists.get(name) {
+                        groups.insert(name.clone(), list.iter().collect());
+                    }
+                } else {
+                    groups = lists
+                        .iter()
+                        .map(|(k, v)| (k.clone(), v.iter().collect()))
+                        .collect();
+                }
                 vec![]
             }
             Tab::Liked => db.liked.iter().collect(),
-            Tab::Library | Tab::Downloads => db.tracks.keys().collect(),
+            Tab::Library | Tab::Downloads => {
+                // Scan the index in one pass. Repeated path lookups and Unicode
+                // normalization on every keystroke are expensive on long paths.
+                let mut visible = db
+                    .indexed_tracks()
+                    .filter(|(path, track, credit)| {
+                        if terms.is_empty() {
+                            return true;
+                        }
+                        let text = credit.search_text(path, track);
+                        terms.iter().all(|term| text.contains(term))
+                    })
+                    .collect::<Vec<_>>();
+                visible.sort_by_key(|(_, track, credit)| credit.sort_key(track, db.sort));
+                for (i, (path, track, _)) in visible.into_iter().enumerate() {
+                    self.add_track(path, i, track.seconds);
+                }
+                self.cursor = self.cursor.min(self.rows.len().saturating_sub(1));
+                return;
+            }
             _ => {
                 for (p, t) in &db.tracks {
                     let key = match self.tab {
-                        Tab::Albums => format!("{}  ·  {}", t.album, t.album_artist),
-                        Tab::Artists => t.artist.clone(),
+                        Tab::Albums => db
+                            .credit(p)
+                            .album
+                            .clone()
+                            .unwrap_or_else(|| "Loose tracks".into()),
+                        Tab::Artists => db.credit(p).artist.clone(),
                         Tab::Genres => t.genre.clone(),
                         Tab::Folders => clean(&p.parent().unwrap_or(p).to_string_lossy()),
                         _ => unreachable!(),
@@ -300,11 +452,13 @@ impl Browser {
                 }
                 let duration = paths
                     .iter()
-                    .filter_map(|p| db.tracks.get(*p))
+                    .filter_map(|p| db.track(p))
                     .map(|t| t.seconds)
                     .sum();
                 self.duration += duration;
                 self.rows.push(Row {
+                    mix_count: None,
+                    folder: None,
                     name: Some(name),
                     paths: paths.into_iter().cloned().collect(),
                     source: 0,
@@ -313,11 +467,46 @@ impl Browser {
             }
             self.rows
                 .sort_by_cached_key(|r| r.name.as_ref().unwrap().to_lowercase());
+            if self.tab == Tab::Playlists && kind.is_none() {
+                // Manual playlists always retain their names and original order.
+                for folder in [Mix::Artists, Mix::Albums] {
+                    let mut name = folder.label().to_owned();
+                    while db.playlists.contains_key(&name) {
+                        name.push_str(" (auto)");
+                    }
+                    if !matches(&name) {
+                        continue;
+                    }
+                    let count = db.mixes(folder).len();
+                    if count > 0 {
+                        self.rows.push(Row {
+                            name: Some(name),
+                            mix_count: Some(count),
+                            folder: Some(folder),
+                            paths: Vec::new(),
+                            duration: 0.,
+                            source: 0,
+                        });
+                    }
+                }
+            }
         } else {
             if let Some(name) = &self.group {
                 tracks = groups.remove(name).unwrap_or_default();
             }
+            // Avoid sorting rejected tracks. Queue and playlist indices must
+            // continue to refer to their source positions even while filtering.
+            let accepted = |path: &PathBuf| {
+                terms.is_empty()
+                    || db.track(path).is_some_and(|track| {
+                        let text = db.credit(path).search_text(path, track);
+                        terms.iter().all(|term| text.contains(term))
+                    })
+            };
             if !ordered {
+                if !terms.is_empty() {
+                    tracks.retain(|p| accepted(p));
+                }
                 let order = if self.tab == Tab::Albums {
                     Sort::Album
                 } else {
@@ -326,28 +515,13 @@ impl Browser {
                 sort(&mut tracks, db, order);
             }
             for (source, path) in tracks.into_iter().enumerate() {
-                let Some(t) = db.tracks.get(path) else {
+                let Some(t) = db.track(path) else {
                     continue;
                 };
-                if !terms.is_empty()
-                    && !matches(&format!(
-                        "{} {} {} {} {}",
-                        t.title,
-                        t.artist,
-                        t.album,
-                        t.genre,
-                        path.file_name().unwrap_or_default().to_string_lossy()
-                    ))
-                {
+                if ordered && !accepted(path) {
                     continue;
                 }
-                self.duration += t.seconds;
-                self.rows.push(Row {
-                    name: None,
-                    paths: vec![path.clone()],
-                    source,
-                    duration: t.seconds,
-                });
+                self.add_track(path, source, t.seconds);
             }
         }
         self.cursor = self.cursor.min(self.rows.len().saturating_sub(1));
@@ -355,31 +529,61 @@ impl Browser {
 }
 
 fn sort(paths: &mut [&PathBuf], db: &Library, order: Sort) {
-    paths.sort_by_cached_key(|p| {
-        let track = &db.tracks[*p];
-        key(track, order)
+    paths.sort_by_cached_key(|path| {
+        let t = db.track(path).expect("indexed song");
+        let credit = db.credit(path);
+        credit.sort_key(t, order)
     });
 }
 
-fn key(t: &Track, order: Sort) -> (u64, String, String, u32, u32, String) {
-    let (a, b) = match order {
-        Sort::Title | Sort::Duration => (&t.title, &t.artist),
-        Sort::Artist => (&t.artist, &t.album),
-        Sort::Album => (&t.album, &t.album_artist),
-    };
-    let time = if order == Sort::Duration {
-        (t.seconds * 1000.) as u64
-    } else {
-        0
-    };
-    (
-        time,
-        a.to_lowercase(),
-        b.to_lowercase(),
-        t.disc,
-        t.number,
-        t.title.to_lowercase(),
-    )
+type Mixes = BTreeMap<String, Vec<PathBuf>>;
+
+impl Library {
+    fn mixes(&self, kind: Mix) -> &Mixes {
+        let target = match kind {
+            Mix::Artists => &self.artist_mixes,
+            Mix::Albums => &self.album_mixes,
+        };
+        target.get_or_init(|| {
+            let mut groups: BTreeMap<&str, Vec<&PathBuf>> = BTreeMap::new();
+            for path in self.tracks.keys() {
+                let credit = self.credit(path);
+                let name = match kind {
+                    Mix::Artists if credit.known_artist => &credit.artist,
+                    Mix::Albums => {
+                        let Some(album) = &credit.album else { continue };
+                        album
+                    }
+                    _ => continue,
+                };
+                groups.entry(name).or_default().push(path);
+            }
+            let mut lists = BTreeMap::new();
+            for (name, mut songs) in groups {
+                if songs.len() < 2 {
+                    continue;
+                }
+                sort(&mut songs, self, Sort::Album);
+                // Reissues and duplicate downloads often share the same precise
+                // duration. Deduplicate only in automatic playlists. Keep live
+                // versions, alternate cuts and files with unknown durations.
+                let mut seen = HashSet::new();
+                songs.retain(|p| {
+                    let t = &self.tracks[*p];
+                    t.seconds <= 0.
+                        || seen.insert((
+                            &self.credit(p).artist,
+                            &self.credit(p).sort_title,
+                            (t.seconds * 1000.).round() as u64,
+                        ))
+                });
+                if songs.len() >= 2 {
+                    lists.insert(name.to_owned(), songs.into_iter().cloned().collect());
+                }
+            }
+            lists
+        })
+    }
 }
 
 pub fn duration(seconds: f64) -> String {
@@ -401,3 +605,6 @@ pub fn total(seconds: f64) -> String {
         format!("{n}s")
     }
 }
+
+#[cfg(test)]
+mod tests;

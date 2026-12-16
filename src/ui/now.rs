@@ -132,7 +132,7 @@ impl Ui {
         let area = f.area();
         let font = self.picker.font_size();
         let ratio = (font.height as f32 / font.width.max(1) as f32).clamp(1.3, 2.7);
-        let track = app.featured().and_then(|p| app.db.tracks.get(p));
+        let track = app.featured().and_then(|p| app.db.track(p));
         let playing = app.player.active && !app.player.paused;
         let expanded = app.db.spectrum && (app.expanded_viz || (app.monitor.is_some() && !playing));
         let layout = Layout::new(
@@ -155,7 +155,11 @@ impl Ui {
             if let Some(song) = track
                 && (playing || app.monitor.is_none())
             {
-                let caption = format!("{}   ·   {}", display_title(song), song.artist);
+                let caption = format!(
+                    "{}   ·   {}",
+                    display_title(song),
+                    library::display_artist(song)
+                );
                 center(f, panel, panel.y, &caption, Style::new().fg(t.fg).bold());
                 panel.y += 2;
                 panel.height -= 2;
@@ -350,7 +354,7 @@ impl Ui {
         let rect = Rect::new(r.x, y, r.width, title_h);
         let native = !self.mono
             && !hide_art(&self.picker, &app.dialog)
-            && self.lettering(f, rect, title, Some(&track.artist), t);
+            && self.lettering(f, rect, title, Some(library::display_artist(track)), t);
         if !native {
             use ratatui::widgets::{Paragraph, Wrap};
             let paragraph = Paragraph::new(title)
@@ -367,17 +371,15 @@ impl Ui {
                 r.x,
                 rect.bottom() - 1,
                 r.width,
-                &track.artist,
+                library::display_artist(track),
                 Style::new().fg(t.accent).bold(),
             );
         }
         self.hits.push((rect, Click::Key(Char('i'))));
-        if meta > 0 {
-            let album = if track.year > 0 {
-                format!("{}   ·   {}", track.album, track.year)
-            } else {
-                track.album.clone()
-            };
+        if meta > 0
+            && let Some(path) = app.featured()
+        {
+            let album = app.db.credit(path).album_line(track.year);
             put(f, r.x, rect.bottom(), r.width, &album, t.sub);
         }
         if viz > 0 {
