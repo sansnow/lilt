@@ -54,7 +54,7 @@ Press f for Now Playing and C to toggle Discord sharing.
 Use p/n for previous/next, s for shuffle, r for repeat and Ctrl+P for playlists.
 Press 6 for playlists and automatic artist and album mixes. Use o for Random or Shift+O to mix upcoming songs.
 In Now Playing, c swaps the cover for lyrics, w switches visualizers, W expands them and M follows desktop audio.
-Move your mouse over a visualizer to interact.
+Move the mouse through a visualizer to scatter its dots. Click to cycle modes in Now Playing.
 Press d in Now Playing or Lyrics (9 or Ctrl+L) to fetch lyrics.
 Press y to search YouTube, Y to find the playing song, D for downloads or ? for help.
 On YouTube, Enter streams a song, e queues it, E plays it next and d downloads it.

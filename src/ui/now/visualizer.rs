@@ -14,7 +14,6 @@ pub(super) struct Motion {
     peaks: [f32; BANDS],
     falls: [f32; BANDS],
     string: StringWave,
-    pub(super) pointer: pointer::Field,
     pitch: f32,
     tempo: f32,
     phase: f32,
@@ -37,7 +36,6 @@ impl Default for Motion {
             peaks: [0.; BANDS],
             falls: [0.; BANDS],
             string: StringWave::default(),
-            pointer: pointer::Field::default(),
             pitch: 0.45,
             tempo: 0.,
             phase: 0.,
@@ -262,13 +260,7 @@ impl Motion {
                 + 2. * sample(&self.trace, idx)
                 + sample(&self.trace, idx + 1.))
                 * 0.25;
-            // A moving fingertip plucks the nearest part of the ribbon.
-            let distance = (2. * u - 1. - self.pointer.x).abs();
-            let wake = self.pointer.horizontal(u)
-                * (0.88 * self.pointer.y
-                    + 0.26 * (distance * 15. - self.pointer.age * 19. + 1.4).sin());
-            let lift = wake
-                + 0.33 * self.mids * (theta * cycles - p * 0.8).sin()
+            let lift = 0.33 * self.mids * (theta * cycles - p * 0.8).sin()
                 + 0.56 * bend.tanh()
                 + 0.19 * pcm;
             let width = 0.38 * self.level + 0.30 * self.bass + 0.15 * self.lyric;
@@ -305,10 +297,8 @@ impl Motion {
         let cx = (dots.width - 1) as f32 * 0.5;
         let cy = (dots.height - 1) as f32 * 0.53;
         let p = self.phase;
-        let spin = p * 0.21 - 1.45 * self.pointer.x * self.pointer.strength;
-        let (st, ct) = (0.36 + 0.22 * (p * 0.09).sin() + 0.23 * self.pitch
-            - 0.89 * self.pointer.y * self.pointer.strength)
-            .sin_cos();
+        let spin = p * 0.21;
+        let (st, ct) = (0.36 + 0.22 * (p * 0.09).sin() + 0.23 * self.pitch).sin_cos();
         let (sr, cr) = (-0.46 + 0.14 * (p * 0.06).sin()).sin_cos();
         let parallels = ((dots.height / 20).clamp(2, 8)) as i32;
         let mut previous = None;
@@ -381,11 +371,7 @@ impl Motion {
             let ripple = 0.045 * self.mids * (5. * angle - p).sin()
                 + 0.028 * self.treble * (11. * angle + 1.8 * p).sin()
                 + 0.035 * self.lyric * (4. * angle - p).cos();
-            let pull = self.pointer.strength
-                * (dx * self.pointer.x - dy * self.pointer.y)
-                    .clamp(0., 1.)
-                    .powi(6);
-            let extra = (0.04 + 0.36 * pull + 0.13 * band.powi(2) + flare + ripple).max(0.025);
+            let extra = (0.04 + 0.13 * band.powi(2) + flare + ripple).max(0.025);
             let vertical = if dy > 0. { center } else { 2. * cy - center };
             let limit = 0.98 / (dy.abs() * radius / vertical).max(dx.abs() * aspect * radius / cx);
             let outer = core + extra / (1. + (extra / (limit - core)).powi(6)).powf(1. / 6.);
@@ -398,7 +384,7 @@ impl Motion {
             for n in 1..=layers {
                 let z = n as f32 / layers as f32;
                 let light = if n == layers {
-                    0.73 + 0.46 * kick + 0.16 * band + 0.45 * pull
+                    0.73 + 0.46 * kick + 0.16 * band
                 } else {
                     0.22 + 0.14 * z
                 };
@@ -416,11 +402,8 @@ impl Motion {
         let p = self.phase;
         let scale =
             radius * (0.37 + 0.12 * self.bass + 0.11 * self.hit + 0.04 * self.lyric).min(0.54);
-        let (sx, cx_rot) = (0.52 - self.pointer.strength * self.pointer.y * 1.1
-            + (p * 0.17).sin() * 0.48)
-            .sin_cos();
-        let (sy, cy_rot) =
-            (0.66 + self.pointer.strength * self.pointer.x * 1.25 + p * 0.30).sin_cos();
+        let (sx, cx_rot) = (0.52 + (p * 0.17).sin() * 0.48).sin_cos();
+        let (sy, cy_rot) = (0.66 + p * 0.30).sin_cos();
         let (sz, cz_rot) = (0.32 * (p * 0.13).sin()).sin_cos();
         let project = |index: usize, size: f32| {
             let coord = |bit: usize| if index & bit == 0 { -size } else { size };
@@ -478,7 +461,7 @@ impl Motion {
         let n = r.width.div_ceil(2);
         for i in 0..n {
             let u = i as f32 / (n - 1).max(1) as f32;
-            let amplitude = self.pointer.bar(u, self.magnitude(u).powf(1.35));
+            let amplitude = self.magnitude(u).powf(1.35);
             let height = (amplitude * f32::from(r.height) * 8.).round().max(1.) as u16;
             let peak = sample(&self.peaks, u * (BANDS - 1) as f32).powf(1.35);
             let top = (peak * (r.height - 1) as f32).round() as u16;

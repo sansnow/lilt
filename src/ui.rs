@@ -614,7 +614,13 @@ impl Ui {
         put(f, r.x, y + 1, r.width, &info, t.muted);
         if app.db.spectrum && app.db.current.is_some() && r.bottom() >= y + 6 {
             let graph = Rect::new(r.x, y + 3, r.width, (r.bottom() - y - 3).min(9));
-            spectrum(f, graph, app, t, self.pointer.sample(graph));
+            spectrum(f, graph, app, t);
+            let font = self.picker.font_size();
+            self.pointer.scatter(
+                f.buffer_mut(),
+                graph,
+                font.height as f32 / font.width.max(1) as f32,
+            );
         }
     }
     fn table(&mut self, f: &mut Frame, app: &mut App, list: Rect, t: Theme) {
@@ -884,7 +890,7 @@ fn tail_clip(s: &str, w: u16) -> String {
     format!("…{}", &s[start..])
 }
 
-fn spectrum(f: &mut Frame, r: Rect, app: &App, t: Theme, field: pointer::Field) {
+fn spectrum(f: &mut Frame, r: Rect, app: &App, t: Theme) {
     let Some(frame) = app.analysis(app.visual_time()) else {
         return;
     };
@@ -898,7 +904,6 @@ fn spectrum(f: &mut Frame, r: Rect, app: &App, t: Theme, field: pointer::Field) 
         let a = i as usize * BANDS / bars as usize;
         let b = (i + 1) as usize * BANDS / bars as usize;
         let value = frame.bands[a..b].iter().copied().fold(0., f32::max);
-        let value = field.bar((i as f32 + 0.5) / bars as f32, value);
         let height = (value * (r.height as f32 - 0.3) * 8.).round() as u16;
         for row in 0..r.height {
             let index = height.max(1).saturating_sub(row * 8).min(8) as usize;

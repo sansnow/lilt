@@ -1409,10 +1409,10 @@ fn hover_moves_every_visualizer_without_touching_playback_or_selection() {
     app.fullscreen = true;
     app.expanded_viz = true;
     app.db.spectrum = true;
-    let event = MouseEvent {
+    let hover = |column, row| MouseEvent {
         kind: MouseEventKind::Moved,
-        column: 80,
-        row: 9,
+        column,
+        row,
         modifiers: KeyModifiers::NONE,
     };
     let original = (app.db.volume, app.db.position, app.view.cursor);
@@ -1426,8 +1426,17 @@ fn hover_moves_every_visualizer_without_touching_playback_or_selection() {
         app.db.visualizer = mode;
         term.draw(|f| ui.draw(f, &mut app)).unwrap();
         let before = term.backend().buffer().clone();
-        ui.mouse(&mut app, event).unwrap();
+        // Aim at an actual strand or bar. Hovering empty space should
+        // no longer rotate or bend a shape on the other side of the pane.
+        let (column, row) = (7..22)
+            .flat_map(|y| (6..104).map(move |x| (x, y)))
+            .filter(|&pos| matches!(before[pos].symbol().chars().next(), Some('⠁'..='⣿' | '▁')))
+            .min_by_key(|&(x, y)| x.abs_diff(55) + 2 * y.abs_diff(15))
+            .expect("visualizer ink");
+        ui.mouse(&mut app, hover(column, row)).unwrap();
         assert!(ui.interacting());
+        term.draw(|f| ui.draw(f, &mut app)).unwrap();
+        thread::sleep(Duration::from_millis(45));
         term.draw(|f| ui.draw(f, &mut app)).unwrap();
         assert!(
             term.backend().buffer() != &before,
@@ -1438,6 +1447,6 @@ fn hover_moves_every_visualizer_without_touching_playback_or_selection() {
     }
     key(&mut app, Char('H'));
     term.draw(|f| ui.draw(f, &mut app)).unwrap();
-    ui.mouse(&mut app, event).unwrap();
+    ui.mouse(&mut app, hover(55, 15)).unwrap();
     assert!(!ui.interacting());
 }
