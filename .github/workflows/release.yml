@@ -6,6 +6,8 @@ on:
     tags: ['v*']
     paths:
       - 'src/**'
+      - 'install.sh'
+      - 'install.ps1'
       - 'Cargo.*'
       - '.github/workflows/release.yml'
       - 'discord-app-id.txt'
@@ -36,10 +38,10 @@ jobs:
             host: ubuntu-24.04-arm
             target: aarch64-unknown-linux-musl
           - name: macos-x64
-            host: macos-15-intel
+            host: macos-26-intel
             target: x86_64-apple-darwin
           - name: macos-arm64
-            host: macos-15
+            host: macos-26
             target: aarch64-apple-darwin
           - name: windows-x64
             host: windows-2025
@@ -50,6 +52,8 @@ jobs:
     runs-on: ${{ matrix.host }}
     env:
       CARGO_BUILD_TARGET: ${{ matrix.target }}
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: '-C target-feature=+crt-static'
+      CARGO_TARGET_AARCH64_PC_WINDOWS_MSVC_RUSTFLAGS: '-C target-feature=+crt-static'
       PACKAGE: lilt-${{ matrix.name }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -94,6 +98,28 @@ jobs:
           ./package/lilt.exe --help
           if ($LASTEXITCODE) { throw "Lilt help failed" }
           Compress-Archive -Path package/* -DestinationPath "dist/$env:PACKAGE.zip"
+      - name: Verify Unix installer
+        if: runner.os != 'Windows'
+        run: |
+          (cd dist && shasum -a 256 "$PACKAGE.tar.gz" > SHA256SUMS)
+          sh install.sh --from-dir dist --no-path --no-deps
+          cmp package/lilt "$HOME/.local/bin/lilt"
+          if [ "$RUNNER_OS" = Linux ]; then "$HOME/.local/bin/lilt" --doctor; fi
+      - name: Verify Windows installer and playback
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $name = "$env:PACKAGE.zip"
+          $hash = (Get-FileHash "dist/$name" -Algorithm SHA256).Hash
+          "$hash  $name" | Set-Content dist/SHA256SUMS
+          try {
+            ./install.ps1 -FromDir dist -NoPath -LocalOnly
+            ./install.ps1 -FromDir dist -NoPath -NoDeps
+          } catch {
+            Write-Host "::error::$($_.Exception.Message) $($_.ScriptStackTrace)"
+            throw
+          }
+          cargo +stable test --release --locked mpv_advances_pauses_seeks_and_reports_end
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: ${{ env.PACKAGE }}
