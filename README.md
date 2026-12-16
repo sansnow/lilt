@@ -261,4 +261,6 @@ Tests create temporary audio files and use mpv's null output. The Discord tests 
 
 ## Publishing a release
 
-Update the version in Cargo.toml and Cargo.lock. Push the commit to `main` and check [Desktop builds](https://github.com/sansnow/lilt/actions/workflows/release.yml). Push a tag matching the package version, such as `v0.12.0`. The workflow rebuilds all six packages, checks the installers and attaches the archives, scripts, guide and SHA-256 hashes to a single GitHub release. A branch push alone never publishes a release.
+Update Cargo.toml, Cargo.lock and the release notes. Push to `main` and wait for [Desktop builds](https://github.com/sansnow/lilt/actions/workflows/release.yml) to pass on that commit. Push a tag matching the package version, such as `v0.12.0`, within seven days while the artifacts are available.
+
+[Publish](https://github.com/sansnow/lilt/actions/workflows/publish.yml) uses the six tested archives from that exact commit, checks the version and generates SHA-256 hashes. To retry an existing tag, use **Run workflow** with the tag name or update `.github/release-tag` on main. If artifacts expire, run Desktop builds again on the same main commit before publishing.

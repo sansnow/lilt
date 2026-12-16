@@ -1,0 +1,97 @@
+name: Publish
+
+on:
+  push:
+    tags: ['v*']
+    branches: [main]
+    paths: ['.github/release-tag']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing version tag to publish
+        required: true
+        type: string
+
+permissions:
+  actions: read
+  contents: write
+
+concurrency: publish-desktop-release
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Locate the tested build for this tag
+        id: build
+        env:
+          REQUEST: ${{ inputs.tag }}
+        run: |
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            tag=$GITHUB_REF_NAME
+          else
+            tag=${REQUEST:-$(cat .github/release-tag)}
+          fi
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Invalid tag"; exit 1; }
+          commit=$(git rev-parse --verify "refs/tags/$tag^{commit}")
+          git merge-base --is-ancestor "$commit" origin/main
+          version=$(git show "$commit:Cargo.toml" | sed -n 's/^version = "\(.*\)"/\1/p')
+          test "$tag" = "v$version"
+
+          # Only accept successful builds of this repository's main branch.
+          # Never run code or installers from an artifact in the write-enabled job.
+          builds="repos/$GITHUB_REPOSITORY/actions/workflows/release.yml/runs"
+          run=$(gh api "$builds?head_sha=$commit&branch=main&status=success" |
+            jq -r --arg sha "$commit" --arg repo "$GITHUB_REPOSITORY" '
+              [.workflow_runs[] | select(.head_sha == $sha and .head_repository.full_name == $repo
+                and .head_branch == "main" and .conclusion == "success"
+                and (.event == "push" or .event == "workflow_dispatch"))][0].id // empty')
+          if [[ -z "$run" ]]; then
+            echo "::error::No successful main build found for $tag at $commit"
+            exit 1
+          fi
+          echo "Publishing $tag at $commit from $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run"
+          {
+            echo "run=$run"
+            echo "commit=$commit"
+            echo "tag=$tag"
+          } >> "$GITHUB_OUTPUT"
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.build.outputs.run }}
+          pattern: lilt-*
+          merge-multiple: true
+          path: dist
+      - name: Verify archives and collect the installers from the tagged commit
+        env:
+          COMMIT: ${{ steps.build.outputs.commit }}
+        run: |
+          set -eo pipefail
+          git show "$COMMIT:.github/release-notes.md" > notes.md
+          for file in install.sh install.ps1 INSTALL.md; do
+            git show "$COMMIT:$file" > "dist/$file"
+          done
+          cd dist
+          for arch in x64 arm64; do
+            for os in linux macos; do
+              tar -tzf "lilt-$os-$arch.tar.gz" | grep -Ex '(\./)?lilt'
+            done
+            unzip -t "lilt-windows-$arch.zip" lilt.exe
+          done
+          test "$(find . -maxdepth 1 -type f | wc -l)" -eq 9
+          sha256sum lilt-* install.sh install.ps1 INSTALL.md > SHA256SUMS
+      - name: Publish all platforms together
+        env:
+          TAG: ${{ steps.build.outputs.tag }}
+        run: |
+          gh release create "$TAG" dist/* --verify-tag --latest \
+            --title "Lilt $TAG" --notes-file notes.md

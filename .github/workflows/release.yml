@@ -3,9 +3,11 @@ name: Desktop builds
 on:
   push:
     branches: [main]
-    tags: ['v*']
     paths:
       - 'src/**'
+      - 'README.md'
+      - 'INSTALL.md'
+      - '.github/release-notes.md'
       - 'install.sh'
       - 'install.ps1'
       - 'Cargo.*'
@@ -127,38 +129,3 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 7
-
-  publish:
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: build
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          pattern: lilt-*
-          merge-multiple: true
-          path: dist
-      - name: Verify release contents and generate checksums
-        run: |
-          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml)
-          test "$GITHUB_REF_NAME" = "v$version"
-          cp install.sh install.ps1 INSTALL.md dist/
-          cd dist
-          for arch in x64 arm64; do
-            for os in linux macos; do
-              tar -tzf "lilt-$os-$arch.tar.gz" | grep -Fx './lilt'
-            done
-            unzip -t "lilt-windows-$arch.zip" lilt.exe
-          done
-          sha256sum lilt-* install.sh install.ps1 INSTALL.md > SHA256SUMS
-      - name: Publish all platforms together
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --latest \
-            --title "Lilt $GITHUB_REF_NAME" --notes-file .github/release-notes.md
