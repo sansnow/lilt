@@ -47,6 +47,7 @@ const HELP: &str = "Lilt  ·  Terminal music player
   lilt --version            Show version
 
 Press H for Home, 1 for Tracks, a to add, / to search, Enter to play, V for the grid and T for thumbnails.
+Press : or Ctrl+K to find an action, Tab to change views and Esc to go back.
 In Add music, press / to type a path and Tab to complete it.
 Use h/j/k/l to move, t to preview themes or :KuroTheme sumi to apply Sumi.
 Press f for Now Playing and C to toggle Discord sharing.
@@ -122,9 +123,11 @@ fn run(app: &mut App, path: &Path) -> Result<()> {
         Hide,
         MoveTo(0, 0),
         EnableFocusChange,
-        EnableMouseCapture,
         EnableBracketedPaste
     )?;
+    if env::var("LILT_MOUSE").as_deref() != Ok("off") {
+        execute!(io::stdout(), EnableMouseCapture)?;
+    }
     let mut ui = Ui::new(picker);
     let mut desktop = desktop::Desktop::connect();
     let mut rpc = discord::Discord::new();

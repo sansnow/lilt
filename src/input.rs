@@ -1,3 +1,7 @@
+mod actions;
+use actions::ACTIONS;
+pub(crate) use actions::explicit_command;
+use unicode_segmentation::UnicodeSegmentation;
 mod completion;
 use completion::Completion;
 use std::{
@@ -13,36 +17,18 @@ use crossterm::event::{
 
 use crate::{
     app::{AfterScan, App},
-    browser::{TABS, Tab as View},
+    browser::{Browser, TABS, Tab as View},
     library::{self, Repeat, Visualizer, clean},
     online::{self, Entry, State},
 };
 
-const COMMANDS: &[(&str, char)] = &[
-    ("home", 'H'),
-    ("library", '1'),
-    ("albums", '2'),
-    ("artists", '3'),
-    ("genres", '4'),
-    ("folders", '5'),
-    ("playlists", '6'),
-    ("liked", '7'),
-    ("queue", '8'),
-    ("downloads", 'D'),
-    ("youtube", 'y'),
-    ("add", 'a'),
-    ("search", '/'),
-    ("shuffle", 's'),
-    ("mute", 'm'),
-    ("like", 'L'),
-    ("stop", 'X'),
-    ("enqueue", 'e'),
-    ("info", 'i'),
-    ("visualizer", 'v'),
-    ("thumbnails", 'T'),
-    ("cover", 'z'),
-    ("rescan", 'R'),
-];
+pub struct SearchOrigin {
+    query: String,
+    cursor: usize,
+    offset: usize,
+    previous: Option<Browser>,
+    fullscreen: bool,
+}
 
 pub enum Dialog {
     Help(usize),
@@ -62,8 +48,8 @@ pub enum Remove {
 }
 
 pub enum Prompt {
-    Command,
-    Search(String),
+    Command(usize),
+    Search(Box<SearchOrigin>),
     YouTube,
     Path(Box<Completion>),
     Create(Vec<PathBuf>),
@@ -74,7 +60,7 @@ pub enum Prompt {
 impl Prompt {
     pub fn label(&self) -> &'static str {
         match self {
-            Self::Command => "Command",
+            Self::Command(_) => "Actions",
             Self::Search(_) => "Filter",
             Self::YouTube => "Search YouTube",
             Self::Path(_) => "Add a folder, audio file or M3U",
@@ -245,13 +231,6 @@ impl App {
                     .parse()
                     .context("Use :volume 0–100")?,
             )?,
-            name if COMMANDS.iter().any(|&(cmd, _)| cmd == name) => {
-                let (_, key) = COMMANDS.iter().find(|&&(cmd, _)| cmd == name).unwrap();
-                if matches!(*key, 'T' | 'R') {
-                    self.fullscreen = false;
-                }
-                self.key(KeyEvent::from(Char(*key)))?;
-            }
             "help" => self.dialog = Some(Dialog::Help(0)),
             "theme" | "colorscheme" | "kurotheme" => {
                 let arg = arg.trim();
@@ -268,7 +247,17 @@ impl App {
                     self.message(format!("Theme · {}", self.settings.themes[index].0));
                 }
             }
-            _ => bail!("Try :theme, :KuroTheme sumi, :help or :q"),
+            name => {
+                let action = ACTIONS
+                    .iter()
+                    .find(|a| a.name == name)
+                    .context("No such action. Try :theme, :help or :q")?;
+                let key = action.key.parse::<char>().context("Missing shortcut")?;
+                if matches!(key, 'T' | 'V' | 'R' | 'e') {
+                    self.fullscreen = false;
+                }
+                self.key(KeyEvent::from(Char(key)))?;
+            }
         }
         Ok(())
     }
@@ -279,7 +268,7 @@ impl App {
             bail!("Enter a value first");
         }
         match prompt {
-            Prompt::Command => self.command(value)?,
+            Prompt::Command(_) => self.command(value)?,
             Prompt::YouTube => {
                 self.search.start(value)?;
                 self.remember_search(value, true);
@@ -349,6 +338,10 @@ impl App {
         }
         if let Some(Dialog::Input(prompt, s)) = self.dialog.as_mut() {
             s.push_str(&clean(text));
+            if let Prompt::Command(index) = prompt {
+                *index = 0;
+                self.notice = None;
+            }
             if let Prompt::Path(state) = prompt {
                 self.notice = None;
                 state.update(s);
@@ -363,16 +356,26 @@ impl App {
         let code = key.code;
         if code == Esc {
             if let Dialog::Input(Prompt::Search(old), _) = dialog {
-                if self.view.from_home && old.is_empty() {
-                    self.view.switch(View::Home, &self.db);
+                self.fullscreen = old.fullscreen;
+                if let Some(mut view) = old.previous {
+                    view.rebuild(&self.db);
+                    self.view = view;
                 } else {
-                    self.view.filter(old, &self.db);
+                    self.view.filter(old.query, &self.db);
+                    self.view.cursor = old.cursor.min(self.view.rows.len().saturating_sub(1));
+                    self.view.offset = old.offset.min(self.view.cursor);
                 }
             }
             return Ok(());
         }
         match &mut dialog {
             Dialog::Input(prompt, text) => {
+                if let Prompt::Command(index) = prompt
+                    && self.action_key(key, text, index)
+                {
+                    self.dialog = Some(dialog);
+                    return Ok(());
+                }
                 if let Prompt::Path(state) = prompt
                     && state.key(key, text)
                 {
@@ -397,6 +400,10 @@ impl App {
                             }
                             return self.key(KeyEvent::from(Enter));
                         }
+                        Enter => {
+                            self.dialog = Some(dialog);
+                            return Ok(());
+                        }
                         _ => {}
                     }
                 }
@@ -409,9 +416,15 @@ impl App {
                         return Ok(());
                     }
                     Char('u') if key.modifiers.contains(KeyModifiers::CONTROL) => text.clear(),
-                    Char(c) if !c.is_control() => text.push(c),
+                    Char(c)
+                        if !c.is_control() && !key.modifiers.contains(KeyModifiers::CONTROL) =>
+                    {
+                        text.push(c)
+                    }
                     Backspace => {
-                        text.pop();
+                        if let Some((i, _)) = text.grapheme_indices(true).next_back() {
+                            text.truncate(i);
+                        }
                     }
                     _ => {}
                 }
@@ -787,6 +800,12 @@ impl App {
             }
             return self.modal_key(dialog, key);
         }
+        if key.code == Char(':') || (ctrl && key.code == Char('k')) {
+            self.pending_g = false;
+            self.dialog = Some(Dialog::Input(Prompt::Command(0), String::new()));
+            return Ok(());
+        }
+        let was_fullscreen = self.fullscreen;
         // Global shortcuts are handled after text inputs but before view-specific navigation.
         if matches!((ctrl, key.code), (true, Char('l')) | (false, Char('9'))) {
             self.lyrics_view();
@@ -968,7 +987,6 @@ impl App {
             return Ok(());
         }
         match key.code {
-            Char(':') => self.dialog = Some(Dialog::Input(Prompt::Command, String::new())),
             Char('T') if self.view.tab != View::Lyrics => {
                 self.db.thumbnails = !self.thumbnails();
                 if self.grid() {
@@ -1038,12 +1056,27 @@ impl App {
             }
             Char('/' | 'F') => {
                 let from_home = self.view.tab == View::Home;
-                if key.code == Char('F') || self.view.tab == View::Lyrics || from_home {
+                let global = key.code == Char('F')
+                    || self.view.tab == View::Lyrics
+                    || (self.view.tab == View::Downloads && !self.transfers.installed)
+                    || from_home
+                    || was_fullscreen;
+                let previous = global.then(|| std::mem::take(&mut self.view));
+                if global {
                     self.view.switch(View::Library, &self.db);
                     self.view.from_home = from_home;
                 }
-                let old = self.view.query.clone();
-                self.dialog = Some(Dialog::Input(Prompt::Search(old.clone()), old));
+                let origin = SearchOrigin {
+                    query: self.view.query.clone(),
+                    cursor: self.view.cursor,
+                    offset: self.view.offset,
+                    previous,
+                    fullscreen: was_fullscreen,
+                };
+                self.dialog = Some(Dialog::Input(
+                    Prompt::Search(Box::new(origin)),
+                    self.view.query.clone(),
+                ));
             }
             Esc | Backspace => {
                 if self.view.tab == View::Lyrics {
@@ -1081,7 +1114,9 @@ impl App {
                     self.view.open(name, &self.db);
                 }
             }
-            Enter if self.db.tracks.is_empty() => return self.key(KeyEvent::from(Char('a'))),
+            Enter if self.db.tracks.is_empty() && self.view.rows.is_empty() => {
+                return self.key(KeyEvent::from(Char('a')));
+            }
             Enter | Char('A') => self.play_selection()?,
             Char(' ') | Media(MediaKeyCode::PlayPause) => self.play_pause()?,
             Char('n') | Media(MediaKeyCode::TrackNext) => self.next(false)?,

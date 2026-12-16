@@ -33,7 +33,7 @@ impl Ui {
         let (label, key) = if empty {
             ("+ Add music", 'a')
         } else if app.mix.is_some() {
-            ("Mixing…", 'o')
+            ("Cancel mix", 'o')
         } else {
             ("▶  Random", 'o')
         };
@@ -113,11 +113,11 @@ impl Ui {
             put(f, start, title_y, width(&page), &page, t.muted);
             self.hits.push((
                 Rect::new(start - 1, title_y, 3, 1),
-                Click::Key(KeyCode::Left),
+                Click::HomeStep(KeyCode::Left),
             ));
             self.hits.push((
                 Rect::new(r.right() - 2, title_y, 3, 1),
-                Click::Key(KeyCode::Right),
+                Click::HomeStep(KeyCode::Right),
             ));
         }
         let caption_y = y + h + pad;

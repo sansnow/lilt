@@ -21,6 +21,7 @@ use ratatui::{
     widgets::{Block, BorderType, Clear},
 };
 use ratatui_image::{Resize, StatefulImage, picker::Picker, protocol::StatefulProtocol};
+use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
 use crate::{
@@ -31,13 +32,42 @@ use crate::{
     media::{self, BANDS},
 };
 
-fn sidebar_width(w: u16, h: u16) -> u16 {
-    if w >= 76 && h >= 24 {
-        (w / 6).clamp(17, 25)
-    } else {
-        0
+/// Shared geometry for navigation, inline prompts and playback. Allocate the
+/// fixed rows first, so changing a filter never moves the workspace.
+struct Workspace {
+    sidebar: Rect,
+    content: Rect,
+    deck: Rect,
+    head: u16,
+}
+
+impl Workspace {
+    fn new(area: Rect) -> Self {
+        let (w, h) = (area.width, area.height);
+        let side = if w >= 76 && h >= 24 {
+            (w / 6).clamp(17, 25)
+        } else {
+            0
+        };
+        let deck = if h >= 32 {
+            5
+        } else if h >= 21 {
+            4
+        } else {
+            2
+        };
+        let bottom = h - deck - 1;
+        let pad = if w > 100 { 3 } else { 2 };
+        let top = u16::from(h >= 23);
+        Self {
+            sidebar: Rect::new(0, 0, side, bottom),
+            content: Rect::new(side + pad, top, w - side - 2 * pad, bottom - top),
+            deck: Rect::new(0, bottom, w, deck),
+            head: 2 + top,
+        }
     }
 }
+
 fn theme_index(app: &App) -> usize {
     (match app.dialog {
         Some(Dialog::Themes(i)) => i,
@@ -127,13 +157,13 @@ fn clip(s: &str, w: u16) -> String {
     }
     let mut out = String::new();
     let mut left = w - 1;
-    for ch in s.chars() {
-        let cw = unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0) as u16;
+    for ch in s.graphemes(true) {
+        let cw = width(ch);
         if cw > left {
             break;
         }
         left -= cw;
-        out.push(ch);
+        out.push_str(ch);
     }
     out.push('…');
     out
@@ -205,6 +235,7 @@ enum Click {
     Lyric(usize),
     LikeCurrent,
     HomeLink(usize, usize),
+    HomeStep(KeyCode),
     Position,
     Menu(usize),
 }
@@ -281,7 +312,10 @@ impl Ui {
                         app.dialog,
                         Some(
                             Dialog::Files(_)
-                                | Dialog::Input(Prompt::Path(_), _)
+                                | Dialog::Input(
+                                    Prompt::Path(_) | Prompt::Command(_) | Prompt::Search(_),
+                                    _
+                                )
                                 | Dialog::Playlists(..)
                                 | Dialog::Help(_)
                                 | Dialog::Themes(_)
@@ -319,11 +353,15 @@ impl Ui {
                     match *action {
                         Click::Volume => app.volume((100. * fraction).round() as u8)?,
                         Click::Position => {
-                            if let Some(track) = app.featured().and_then(|p| app.db.tracks.get(p)) {
+                            if let Some(track) = app.featured().and_then(|p| app.db.track(p)) {
                                 app.seek(track.seconds * fraction)?;
                             }
                         }
                         _ if drag => {}
+                        Click::HomeStep(k) => {
+                            app.view.home.focus = None;
+                            send(app, k)?;
+                        }
                         Click::HomeLink(col, index) => app.open_home_link(col, index)?,
                         Click::LikeCurrent => {
                             app.toggle_like(app.featured().cloned().into_iter().collect())?
@@ -365,9 +403,11 @@ impl Ui {
                                     return Ok(());
                                 }
                                 Some(Dialog::Files(files)) => files.index = i,
-                                Some(Dialog::Playlists(_, index) | Dialog::Themes(index)) => {
-                                    *index = i
-                                }
+                                Some(
+                                    Dialog::Playlists(_, index)
+                                    | Dialog::Themes(index)
+                                    | Dialog::Input(Prompt::Command(index), _),
+                                ) => *index = i,
                                 _ => return Ok(()),
                             }
                             send(app, KeyCode::Enter)?;
@@ -388,7 +428,12 @@ impl Ui {
         tint(f, area, t.bg);
         let (w, h) = (area.width, area.height);
         if w < 42 || h < 12 {
-            center(f, area, h / 2, "LILT  ·  Resize to 42 × 12", t.accent);
+            let msg = if w >= 27 {
+                "42 × 12 minimum   ^C Quit"
+            } else {
+                "42×12  ^C Quit"
+            };
+            center(f, area, h / 2, msg, t.accent);
             return;
         }
         if app.fullscreen {
@@ -396,65 +441,60 @@ impl Ui {
         } else if app.view.tab == Tab::Lyrics {
             self.lyric_view(f, app, t);
         } else {
-            let deck = if h >= 32 {
-                5
-            } else if h >= 21 {
-                4
-            } else {
-                2
-            };
-            let bottom = h - deck - 1;
-            let side = sidebar_width(w, h);
-            if side > 0 {
-                self.sidebar(f, app, Rect::new(0, 0, side, bottom), t);
+            let layout = Workspace::new(area);
+            if layout.sidebar.width > 0 {
+                self.sidebar(f, app, layout.sidebar, t);
             }
-            let pad = if w > 100 { 3 } else { 2 };
-            let top = if h >= 23 { 1 } else { 0 };
-            let head = if h >= 23 { 3 } else { 2 };
-            let header = Rect::new(side + pad, top, w - side - 2 * pad, head);
-            if app.view.tab != Tab::Home {
-                self.top(f, app, header, t);
-            }
+            let panel = layout.content;
             let mut body = Rect::new(
-                header.x,
-                header.bottom(),
-                header.width,
-                bottom - header.bottom(),
+                panel.x,
+                panel.y + layout.head,
+                panel.width,
+                panel.height - layout.head,
             );
             app.grid_cols = 1;
             if app.view.tab == Tab::Home {
-                self.home(
+                self.home(f, app, panel, t);
+            } else {
+                self.top(
                     f,
                     app,
-                    Rect::new(header.x, top, header.width, bottom - top),
+                    Rect::new(panel.x, panel.y, panel.width, layout.head),
                     t,
                 );
-            } else if app.view.tab == Tab::YouTube {
-                self.youtube(f, app, body, t);
-            } else if app.view.tab == Tab::Downloads {
-                self.downloads(f, app, body, t);
-            } else if app.grid() && !app.view.rows.is_empty() && body.height >= 7 {
-                self.grid(f, app, body, t);
-            } else {
-                if !app.thumbnails()
-                    && app.db.show_art
-                    && body.width >= 78
-                    && body.height >= 13
-                    && app.featured().is_some()
-                {
-                    let art_w = (body.width / 3).min(body.height * 2).min(48);
-                    let album = Rect::new(body.right() - art_w, body.y, art_w, body.height);
-                    body.width -= art_w + 3;
-                    self.art(f, app, album, t);
+                if app.view.tab == Tab::YouTube {
+                    self.youtube(f, app, body, t);
+                } else if app.view.tab == Tab::Downloads {
+                    self.downloads(f, app, body, t);
+                } else if app.grid() && !app.view.rows.is_empty() && body.height >= 7 {
+                    self.grid(f, app, body, t);
+                } else {
+                    if !app.thumbnails()
+                        && app.db.show_art
+                        && body.width >= 78
+                        && body.height >= 13
+                        && app.featured().is_some()
+                        && !app.view.rows.is_empty()
+                    {
+                        let art_w = (body.width / 3).min(body.height * 2).min(48);
+                        let jacket = Rect::new(body.right() - art_w, body.y, art_w, body.height);
+                        body.width -= art_w + 3;
+                        self.art(f, app, jacket, t);
+                    }
+                    self.table(f, app, body, t);
                 }
-                self.table(f, app, body, t);
             }
-            self.deck(f, app, Rect::new(0, bottom, w, deck), t);
+            self.deck(f, app, layout.deck, t);
             self.hints(f, app, t);
         }
         if app.dialog.is_some() {
             self.picker.before_overlay(f.buffer_mut());
-            self.hits.clear();
+            if matches!(app.dialog, Some(Dialog::Input(Prompt::Search(_), _))) {
+                self.hits
+                    .retain(|(_, action)| matches!(action, Click::Row(_)));
+            } else {
+                self.hits.clear();
+            }
             self.dialog(f, app, t);
         }
         if self.mono {
@@ -542,7 +582,7 @@ impl Ui {
             let (title, detail) = if scanning {
                 ("Scanning your music…", "Reading local tags and artwork")
             } else if !view.query.is_empty() {
-                ("No matches", "Esc  Clear filter")
+                ("No matches", "Edit your search or press Esc")
             } else if app.db.tracks.is_empty() {
                 (
                     "Add music to get started",
@@ -550,8 +590,8 @@ impl Ui {
                 )
             } else {
                 match view.tab {
-                    Tab::Queue => ("Your queue is empty", "e  Queue a song or album"),
-                    Tab::Liked => ("No liked songs yet", "L  Like a track in Library"),
+                    Tab::Queue => ("Your queue is empty", "1  Browse tracks    e  Enqueue"),
+                    Tab::Liked => ("No liked songs yet", "1  Browse tracks    L  Like"),
                     Tab::Playlists if view.group.is_none() => {
                         ("Create a playlist", "N  New    Ctrl+P  Add a track")
                     }
@@ -782,14 +822,19 @@ fn tail_clip(s: &str, w: u16) -> String {
     if width(s) <= w {
         return s.to_string();
     }
-    let mut v = String::new();
-    for ch in s.chars().rev() {
-        if width(&v) + unicode_width::UnicodeWidthChar::width(ch).unwrap_or(0) as u16 >= w {
-            break;
-        }
-        v.push(ch);
+    if w == 0 {
+        return String::new();
     }
-    format!("…{}", v.chars().rev().collect::<String>())
+    let mut left = w - 1;
+    let mut start = s.len();
+    for (offset, glyph) in s.grapheme_indices(true).rev() {
+        let Some(remaining) = left.checked_sub(width(glyph)) else {
+            break;
+        };
+        start = offset;
+        left = remaining;
+    }
+    format!("…{}", &s[start..])
 }
 
 fn spectrum(f: &mut Frame, r: Rect, app: &App, t: Theme) {

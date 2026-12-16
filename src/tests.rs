@@ -340,7 +340,10 @@ fn terminal_sizes_and_dialogs_render() {
     app.db.jobs[1].progress = "88.5%  1.0MiB/s  00:03".into();
     for (w, h) in [
         (20, 8),
+        (41, 12),
+        (42, 11),
         (42, 12),
+        (60, 18),
         (48, 17),
         (68, 20),
         (74, 19),
@@ -348,7 +351,9 @@ fn terminal_sizes_and_dialogs_render() {
         (80, 35),
         (96, 26),
         (100, 28),
+        (127, 39),
         (132, 38),
+        (140, 40),
         (198, 54),
     ] {
         let mut term = Terminal::new(TestBackend::new(w, h)).unwrap();
@@ -373,7 +378,10 @@ fn terminal_sizes_and_dialogs_render() {
         app.search.query = "Test".into();
         app.view.switch(Tab::Library, &app.db);
         key(&mut app, Char('f'));
-        for c in ['w', 'W', 'w', 'w', 'w', 'W', 'v', 'v', 'C'] {
+        app.media.lyrics = Lyrics::parse(
+            "[00:00]First line\n[00:03]A much longer line that wraps several times on small screens",
+        );
+        for c in ['c', 'w', 'W', 'w', 'w', 'w', 'W', 'v', 'v', 'c', 'C'] {
             key(&mut app, Char(c));
             term.draw(|f| ui.draw(f, &mut app)).unwrap();
         }
@@ -383,7 +391,7 @@ fn terminal_sizes_and_dialogs_render() {
         type_keys(&mut app, "a/");
         term.draw(|f| ui.draw(f, &mut app)).unwrap();
         key(&mut app, Esc);
-        for c in ['a', '/', '?', 'i', 'p', 'N', 'd', 't'] {
+        for c in ['a', '/', '?', 'i', 'p', 'N', 'd', 't', ':'] {
             key(&mut app, Char(c));
             term.draw(|f| ui.draw(f, &mut app)).unwrap();
             key(&mut app, Esc);
@@ -1019,6 +1027,88 @@ fn transport_and_playlist_keys_work_across_views() {
     assert_eq!(app.db.visualizer, Visualizer::Sphere);
     key(&mut app, Esc);
     assert_eq!(app.view.tab, Tab::Home);
+}
+
+#[test]
+fn action_picker_keeps_command_arguments_and_shortcuts_in_sync() {
+    let (_temp, db) = library();
+    let mut app = App::new(db).unwrap();
+    app.key(KeyEvent::new(Char('k'), KeyModifiers::CONTROL))
+        .unwrap();
+    type_keys(&mut app, "alb");
+    key(&mut app, KeyCode::Tab);
+    assert!(
+        matches!(&app.dialog, Some(Dialog::Input(Prompt::Command(0), text)) if text == "albums")
+    );
+    key(&mut app, Enter);
+    assert_eq!(app.view.tab, Tab::Albums);
+
+    type_keys(&mut app, ":art");
+    key(&mut app, Enter);
+    assert_eq!(app.view.tab, Tab::Artists);
+    type_keys(&mut app, ":");
+    key(&mut app, Down);
+    key(&mut app, Enter);
+    assert!(matches!(app.dialog, Some(Dialog::Files(_))));
+    key(&mut app, Esc);
+    type_keys(&mut app, ":search blue");
+    key(&mut app, Enter);
+    assert_eq!(app.view.query, "blue");
+    assert_eq!(app.view.rows.len(), 2);
+
+    type_keys(&mut app, ":q");
+    assert!(!app.quit && app.actions("q").is_empty());
+    key(&mut app, Esc);
+    assert!(!app.quit && app.dialog.is_none());
+    type_keys(&mut app, ":q");
+    key(&mut app, Enter);
+    assert!(app.quit);
+}
+
+#[test]
+fn cancel_search_restores_position_filters_and_fullscreen() {
+    let (_temp, db) = library();
+    let mut app = App::new(db).unwrap();
+    type_keys(&mut app, "1G");
+    let previous = app.view.track().cloned();
+    app.view.offset = 1;
+    type_keys(&mut app, "/no match");
+    key(&mut app, Enter);
+    assert!(matches!(
+        app.dialog,
+        Some(Dialog::Input(Prompt::Search(_), _))
+    ));
+    key(&mut app, Esc);
+    assert_eq!(app.view.track(), previous.as_ref());
+    assert_eq!(app.view.offset, 1);
+
+    type_keys(&mut app, "3/bl");
+    key(&mut app, Enter);
+    assert_eq!(app.view.group.as_deref(), Some("Blue"));
+    type_keys(&mut app, "jfFsunset");
+    assert_eq!(app.view.tab, Tab::Library);
+    key(&mut app, Esc);
+    assert!(app.fullscreen);
+    assert_eq!(app.view.tab, Tab::Artists);
+    assert_eq!(app.view.cursor, 1);
+    key(&mut app, Esc);
+    key(&mut app, Esc);
+    assert!(app.view.group.is_none());
+    assert_eq!(app.view.query, "bl");
+    assert_eq!(app.view.rows.len(), 1);
+}
+
+#[test]
+fn text_entry_deletes_a_grapheme_at_a_time() {
+    let (_temp, db) = library();
+    let mut app = App::new(db).unwrap();
+    type_keys(&mut app, "1/");
+    app.paste("a🎧e\u{301}👩‍💻");
+    for expected in ["a🎧e\u{301}", "a🎧", "a", ""] {
+        key(&mut app, KeyCode::Backspace);
+        assert_eq!(app.view.query, expected);
+    }
+    key(&mut app, Esc);
 }
 
 #[test]

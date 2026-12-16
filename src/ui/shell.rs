@@ -163,6 +163,7 @@ impl Ui {
         );
         match tab {
             Tab::YouTube => button("/  Search", '/', false),
+            Tab::Downloads if app.transfers.installed => button("/  Search", '/', false),
             Tab::Downloads => {}
             _ => {
                 button("/  Search", '/', false);
@@ -219,6 +220,7 @@ impl Ui {
                 .and_then(|p| app.db.track(p))
                 .map(|s| s.title.clone())
                 .unwrap_or_default(),
+            _ if !app.view.query.is_empty() => format!("{count} matches"),
             _ if count == 0 => String::new(),
             Tab::Playlists if app.view.grouped() => String::new(),
             _ => format!("{count}  ·  {}", total(app.view.duration)),
@@ -504,7 +506,7 @@ impl Ui {
                 ("y", "YouTube", Char('y')),
             ]);
         } else {
-            if sidebar_width(w, f.area().height) == 0 {
+            if Workspace::new(f.area()).sidebar.width == 0 {
                 hints.push(("o", "Random", Char('o')));
                 hints.push(("Tab", "Views", KeyCode::Tab));
             }
@@ -560,6 +562,7 @@ impl Ui {
         let mut x = 2;
         for (key, name, code) in hints
             .into_iter()
+            .take(5)
             .chain([("?", "Help", Char('?')), ("q", "Quit", Char('q'))])
         {
             if key == "?" {

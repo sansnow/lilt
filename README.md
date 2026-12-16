@@ -19,6 +19,10 @@ For path completion, press **a** then **/** and start typing, for example `~/Mu`
 
 Press **/** to filter the current view or **F** to search the entire library. Enter a few words in any order, move with ↑ and ↓, then press **Enter**. Playing a song from the library puts the visible list in the queue and starts at that song. **e** and **E** add music to the existing queue.
 
+Press **:** or **Ctrl+K** to find an action by name. Type part of a name, move with **↑/↓**, then press **Enter** to run it. **Tab** completes a command so you can add an argument, such as `:theme Sumi`. **Esc** cancels the prompt. The shortcut for each action appears on the right.
+
+Use **Tab** or **Shift+Tab** to move between views. Tracks, Albums, Artists, Genres, Folders, Playlists and Liked remember your filter and selection during the session. Press **Esc** while searching to return to your previous position. Opening a filtered album or artist and going back restores the filter.
+
 Press **q** to save and exit. On your next launch, **Space** resumes the saved track and position. Passing a search or paths on the command line starts playback immediately. Use `--add` to import without opening the player.
 
 ## Home
@@ -39,7 +43,7 @@ Lilt groups variations in capitalization, common channel suffixes and guest cred
 
 ## Random
 
-Press **o**, click **Random** in the player or sidebar, or use `:random`. Lilt builds a queue of up to 20 local songs and starts playing. Press **o** again while matching to cancel, or open **8** to see the queue. Starting a mix replaces the current queue and switches off shuffle and repeat-one so the chosen order plays through. Saved playlists stay intact.
+Press **o**, click **Random** on Home, or use `:random`. Lilt builds a queue of up to 20 local songs and starts playing. Press **o** again while matching to cancel, or open **8** to see the queue. Starting a mix replaces the current queue and switches off shuffle and repeat-one so the chosen order plays through. Saved playlists stay intact.
 
 Lilt starts from the playing song after eight seconds, or from your most recent longer listen. With no history it uses the current track, a liked song or a song from your library. It looks for a shared artist, album, genre or playlist and favors liked tracks. It skips generic genre tags like “Music” and gives recently played songs lower priority.
 
@@ -91,7 +95,7 @@ For maintainers, the build reads Lilt’s public numeric Application ID from [di
 
 ## Covers, thumbnails and themes
 
-Press **V** to switch between the cover grid and list. **T** switches to thumbnail rows from the grid, then toggles between thumbnails and plain rows. It also works in the queue, YouTube search, open playlists, download activity and installed music. **z** hides or restores artwork. Lilt remembers your choices across launches.
+Press **v** to turn off the animated visualizer for a quieter layout. Press **V** to switch between the cover grid and list. **T** switches to thumbnail rows from the grid, then toggles between thumbnails and plain rows. It also works in the queue, YouTube search, open playlists, download activity and installed music. **z** hides or restores artwork. Lilt remembers your choices across launches.
 
 Local rows show the cover from the audio file or its folder. With thumbnails on, visible YouTube results and pending downloads load previews from `i.ytimg.com` in the background. Lilt reuses installed artwork when available. A music note marks a loading or missing image.
 
@@ -144,6 +148,7 @@ Search terms and URLs are sent to YouTube via yt-dlp. Lilt ignores external yt-d
 
 | Keys | Action |
 | --- | --- |
+| **:** or **Ctrl+K** | Find an action or enter a command |
 | **H**, **/** or **F** | Home, filter the current view, search the library |
 | **Ctrl+L**, **Q** | Lyrics, Queue |
 | **1** through **9** | Tracks, Albums, Artists, Genres, Folders, Playlists, Liked, Queue, Lyrics |
@@ -176,7 +181,7 @@ Lilt draws its own input caret and keeps the terminal cursor parked during repai
 
 For named commands, try `:play`, `:pause`, `:previous`, `:next`, `:volume 60`, `:like`, `:playlist`, `:shuffle`, `:repeat` or `:queue`.
 
-Click a sidebar item, cover, track, playback button, volume bar or timeline. Scroll to move the selection. Right-click goes back. Linux media keys and MPRIS clients such as `playerctl -p lilt play-pause` work on a desktop session bus.
+Click a sidebar item, cover, track, playback button, volume bar or timeline. Wide lists put cover art on the right. The bottom bar follows playback. Scroll to move the selection. Right-click goes back. Linux media keys and MPRIS clients such as `playerctl -p lilt play-pause` work on a desktop session bus.
 
 ## Files and privacy
 
@@ -200,12 +205,13 @@ cargo install --path . --locked
 
 After installing, `cargo clean` removes generated build files in `target/`. The installed binary and your music library stay in place. The next build recompiles dependencies.
 
-Use a UTF-8 terminal. Try 140 × 44 for a spacious grid, or 80 × 24 for a compact view. The sidebar collapses on small terminals. Use **Tab** to change views. Graphics support is detected on startup, with a Unicode block fallback.
+Use a UTF-8 terminal. Try 140 × 44 for a spacious grid, or 80 × 24 for a compact view. The minimum size is 42 × 12. The sidebar appears at 76 columns and 24 rows or larger. On smaller terminals use **Tab** or the number keys to change views. Graphics support is detected on startup, with a Unicode block fallback.
 
 | Environment variable | Effect |
 | --- | --- |
 | `LILT_ART=blocks` | Skip terminal image detection and use Unicode covers |
 | `LILT_COLOR=always` or `never` | Override automatic handling of `NO_COLOR` |
+| `LILT_MOUSE=off` | Keep normal terminal selection and use the keyboard for navigation |
 | `LILT_NO_MPRIS=1` | Disable desktop media controls and metadata sharing |
 | `LILT_AO=null` | Run mpv silently for testing |
 

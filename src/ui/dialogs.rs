@@ -24,6 +24,7 @@ fn popup(f: &mut Frame, w: u16, h: u16, label: &str, hint: &str, t: Theme) -> Re
 }
 
 pub(super) const HELP: &[(&str, &str)] = &[
+    (": Ctrl+K", "Find an action or command"),
     ("H", "Home · recent music & search"),
     ("f  F11", "Full screen / back"),
     ("w", "Wave / Sphere / Cube / Bars"),
@@ -188,10 +189,10 @@ impl Ui {
             Dialog::Input(prompt, s) => {
                 if matches!(prompt, Prompt::YouTube) {
                     let bounds = f.area();
-                    let side = sidebar_width(bounds.width, bounds.height);
-                    let w = bounds.width - side - 6;
-                    let x = side + 3;
-                    let y = if bounds.height >= 23 { 4 } else { 2 };
+                    let layout = Workspace::new(bounds);
+                    let w = layout.content.width;
+                    let x = layout.content.x;
+                    let y = layout.content.y + layout.head;
                     tint(f, Rect::new(x, y, w, 1), t.layer);
                     put(f, x + 1, y, 2, "/", t.accent);
                     let value = tail_clip(s, w - 5);
@@ -206,31 +207,78 @@ impl Ui {
                         .map_or("Enter  Search    Esc  Cancel", |(s, _)| s.as_str());
                     put(f, x, y + 1, w, hint, t.sub);
                     caret(f, x + 3 + width(&value), y, t);
-                } else if matches!(prompt, Prompt::Command) {
-                    let w = f.area().width;
-                    let y = f.area().bottom() - 1;
-                    put(
-                        f,
-                        0,
-                        y,
-                        w,
-                        &" ".repeat(w as usize),
-                        Style::new().bg(t.layer),
-                    );
-                    put(f, 1, y, 1, ":", t.accent);
-                    let text = tail_clip(s, w - 4);
-                    put(f, 2, y, w - 3, &text, t.fg);
-                    if let Some((error, _)) = &app.notice {
+                } else if let Prompt::Command(index) = prompt {
+                    let hint = if f.area().width >= 58 {
+                        "↑↓  Select    Tab  Complete    Enter  Run    Esc  Back"
+                    } else {
+                        "↑↓ Pick   Enter Run   Esc Back"
+                    };
+                    let r = popup(f, 68, 16, "Actions", hint, t);
+                    let y = r.y + 1;
+                    tint(f, Rect::new(r.x, y, r.width, 1), t.bg);
+                    put(f, r.x + 1, y, 1, ":", t.accent);
+                    let text = tail_clip(s, r.width - 5);
+                    if text.is_empty() {
                         put(
                             f,
-                            1,
-                            y - 1,
-                            w - 2,
-                            error,
-                            Style::new().bg(t.layer).fg(t.love),
+                            r.x + 4,
+                            y,
+                            r.width - 5,
+                            "Find an action or type a command",
+                            t.muted,
+                        );
+                    } else {
+                        put(f, r.x + 3, y, r.width - 4, &text, t.fg);
+                    }
+                    caret(f, r.x + 3 + width(&text), y, t);
+                    let actions = app.actions(s);
+                    let visible = (r.height - 5) as usize;
+                    let first = (*index + 1).saturating_sub(visible);
+                    if let Some((error, _)) = &app.notice {
+                        put(f, r.x + 1, y + 2, r.width - 2, error, t.love);
+                    } else if actions.is_empty() {
+                        let message = crate::input::explicit_command(s)
+                            .unwrap_or("No matches. Try a shorter name.");
+                        put(f, r.x + 1, y + 2, r.width - 2, message, t.sub);
+                    } else {
+                        for (i, action) in actions.iter().enumerate().skip(first).take(visible) {
+                            let y = y + 2 + (i - first) as u16;
+                            let row = Rect::new(r.x, y, r.width, 1);
+                            self.hits.push((row, Click::Menu(i)));
+                            let style = if i == *index {
+                                highlight(f, row, t);
+                                Style::new().fg(t.fg).bold()
+                            } else {
+                                Style::new().fg(t.sub)
+                            };
+                            let label_w = if r.width >= 50 {
+                                r.width - 27
+                            } else {
+                                r.width - 11
+                            };
+                            put(f, r.x + 2, y, label_w, action.label, style);
+                            if r.width >= 50 {
+                                put(
+                                    f,
+                                    r.right() - 23,
+                                    y,
+                                    14,
+                                    &format!(":{}", action.name),
+                                    t.muted,
+                                );
+                            }
+                            let size = width(action.key);
+                            put(f, r.right() - size - 2, y, size, action.key, t.accent);
+                        }
+                        scroll(
+                            f,
+                            Rect::new(r.x, y + 2, r.width, visible as u16),
+                            first,
+                            actions.len(),
+                            visible,
+                            t,
                         );
                     }
-                    caret(f, 2 + width(&text), y, t);
                 } else if matches!(prompt, Prompt::Search(_)) {
                     let w = f.area().width;
                     let y = f.area().bottom() - 1;
@@ -239,7 +287,14 @@ impl Ui {
                     put(f, 1, y, 2, "/", t.accent);
                     let text = tail_clip(s, w - 27);
                     put(f, 3, y, w - 21, &text, t.fg);
-                    put(f, w - 22, y, 22, "↑↓ Pick  Enter Go  Esc", t.sub);
+                    let hint = if app.view.rows.is_empty() {
+                        "No matches   Esc Back"
+                    } else if app.view.grouped() {
+                        "↑↓ Pick  Enter Open"
+                    } else {
+                        "↑↓ Pick  Enter Play"
+                    };
+                    put(f, w - 22, y, 22, hint, t.sub);
                     caret(f, 3 + width(&text), y, t);
                 } else if let Prompt::Path(state) = prompt {
                     let hint = if f.area().width >= 67 {
