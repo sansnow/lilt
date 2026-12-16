@@ -442,6 +442,7 @@ impl Ui {
         let font = self.picker.font_size();
         let ratio = (font.height as f32 / font.width.max(1) as f32).clamp(1.3, 2.7);
         self.now.motion.tick(app);
+        self.now.motion.pointer = self.pointer.sample(panel);
         self.now.motion.draw(f, panel, app, t, tone, ratio);
         self.hits.push((panel, Click::Key(Char('w'))));
     }

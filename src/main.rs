@@ -54,6 +54,7 @@ Press f for Now Playing and C to toggle Discord sharing.
 Use p/n for previous/next, s for shuffle, r for repeat and Ctrl+P for playlists.
 Press 6 for playlists and automatic artist and album mixes. Use o for Random or Shift+O to mix upcoming songs.
 In Now Playing, c swaps the cover for lyrics, w switches visualizers, W expands them and M follows desktop audio.
+Move your mouse over a visualizer to interact.
 Press d in Now Playing or Lyrics (9 or Ctrl+L) to fetch lyrics.
 Press y to search YouTube, Y to find the playing song, D for downloads or ? for help.
 On YouTube, Enter streams a song, e queues it, E plays it next and d downloads it.
@@ -163,9 +164,10 @@ fn run(app: &mut App, path: &Path) -> Result<()> {
             app.dirty = false;
             saved = Instant::now();
         }
-        let wait = if app.fullscreen
-            && app.db.spectrum
-            && (app.monitor.is_some() || (app.player.active && !app.player.paused))
+        let wait = if ui.interacting()
+            || app.fullscreen
+                && app.db.spectrum
+                && (app.monitor.is_some() || (app.player.active && !app.player.paused))
         {
             17
         } else if app.player.active && !app.player.paused {
@@ -175,9 +177,15 @@ fn run(app: &mut App, path: &Path) -> Result<()> {
         } else {
             100
         };
-        if event::poll(Duration::from_millis(wait).saturating_sub(frame_start.elapsed()))? {
-            let result = match event::read()? {
+        // Mouse reporting can deliver hundreds of moves per second. Keep
+        // the latest target per frame, but process clicks and keys immediately.
+        let mut budget = Duration::from_millis(wait);
+        while event::poll(budget.saturating_sub(frame_start.elapsed()))? {
+            let event = event::read()?;
+            let moved = matches!(event, Event::Mouse(m) if m.kind == event::MouseEventKind::Moved);
+            let result = match event {
                 Event::FocusLost | Event::FocusGained => {
+                    ui.reset_pointer();
                     execute!(io::stdout(), Hide, MoveTo(0, 0))?;
                     Ok(())
                 }
@@ -191,6 +199,12 @@ fn run(app: &mut App, path: &Path) -> Result<()> {
             };
             if let Err(e) = result {
                 app.message(e.to_string());
+            }
+            if ui.interacting() {
+                budget = Duration::from_millis(17);
+            }
+            if !moved || frame_start.elapsed() >= budget {
+                break;
             }
         }
     }

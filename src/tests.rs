@@ -1398,3 +1398,46 @@ fn a_stream_can_be_enqueued_and_reopened_without_downloading() {
     assert!(!app.media.follow(Some(&remote), false, 5.));
     assert!(app.media.lyrics.synced);
 }
+
+#[test]
+fn hover_moves_every_visualizer_without_touching_playback_or_selection() {
+    use crossterm::event::{MouseEvent, MouseEventKind};
+    let (_temp, db) = library();
+    let mut app = App::new(db).unwrap();
+    let mut ui = Ui::new(Picker::halfblocks());
+    let mut term = Terminal::new(TestBackend::new(110, 32)).unwrap();
+    app.fullscreen = true;
+    app.expanded_viz = true;
+    app.db.spectrum = true;
+    let event = MouseEvent {
+        kind: MouseEventKind::Moved,
+        column: 80,
+        row: 9,
+        modifiers: KeyModifiers::NONE,
+    };
+    let original = (app.db.volume, app.db.position, app.view.cursor);
+    for mode in [
+        Visualizer::Wave,
+        Visualizer::Sphere,
+        Visualizer::Cube,
+        Visualizer::Spectrum,
+    ] {
+        ui.reset_pointer();
+        app.db.visualizer = mode;
+        term.draw(|f| ui.draw(f, &mut app)).unwrap();
+        let before = term.backend().buffer().clone();
+        ui.mouse(&mut app, event).unwrap();
+        assert!(ui.interacting());
+        term.draw(|f| ui.draw(f, &mut app)).unwrap();
+        assert!(
+            term.backend().buffer() != &before,
+            "No response from {mode:?}"
+        );
+        assert_eq!(original, (app.db.volume, app.db.position, app.view.cursor));
+        assert_eq!(app.db.visualizer, mode);
+    }
+    key(&mut app, Char('H'));
+    term.draw(|f| ui.draw(f, &mut app)).unwrap();
+    ui.mouse(&mut app, event).unwrap();
+    assert!(!ui.interacting());
+}

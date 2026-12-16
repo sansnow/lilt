@@ -6,6 +6,7 @@ mod home;
 mod lyrics;
 mod now;
 mod online;
+mod pointer;
 mod shell;
 use crate::{online::State, settings::Theme};
 use Color::Rgb;
@@ -248,6 +249,7 @@ pub struct Ui {
     deck_cover: Option<Asset<StatefulProtocol>>,
     gallery: gallery::Gallery,
     now: now::Now,
+    pointer: pointer::Pointer,
     lyrics: lyrics::Stage,
     hits: Vec<(Rect, Click)>,
 }
@@ -261,6 +263,7 @@ impl Ui {
             deck_cover: None,
             gallery: Default::default(),
             now: Default::default(),
+            pointer: Default::default(),
             lyrics: Default::default(),
             hits: vec![],
         }
@@ -309,7 +312,21 @@ impl Ui {
         }
     }
 
-    pub fn mouse(&self, app: &mut App, event: MouseEvent) -> anyhow::Result<()> {
+    pub fn reset_pointer(&mut self) {
+        self.pointer = Default::default();
+    }
+
+    pub fn interacting(&self) -> bool {
+        self.pointer.active()
+    }
+
+    pub fn mouse(&mut self, app: &mut App, event: MouseEvent) -> anyhow::Result<()> {
+        if app.dialog.is_none()
+            && matches!(event.kind, MouseEventKind::Moved | MouseEventKind::Drag(_))
+        {
+            self.pointer
+                .movement(Position::new(event.column, event.row));
+        }
         let send = |app: &mut App, k| app.key(KeyEvent::from(k));
         match event.kind {
             MouseEventKind::ScrollDown | MouseEventKind::ScrollUp => {
@@ -442,6 +459,13 @@ impl Ui {
 
     pub fn draw(&mut self, f: &mut Frame, app: &mut App) {
         self.hits.clear();
+        self.pointer.begin_frame();
+        if app.dialog.is_some()
+            || !app.db.spectrum
+            || (!app.fullscreen && app.view.tab == Tab::Lyrics)
+        {
+            self.reset_pointer();
+        }
         let t = theme(app);
         let area = f.area();
         tint(f, area, t.bg);
@@ -590,7 +614,7 @@ impl Ui {
         put(f, r.x, y + 1, r.width, &info, t.muted);
         if app.db.spectrum && app.db.current.is_some() && r.bottom() >= y + 6 {
             let graph = Rect::new(r.x, y + 3, r.width, (r.bottom() - y - 3).min(9));
-            spectrum(f, graph, app, t);
+            spectrum(f, graph, app, t, self.pointer.sample(graph));
         }
     }
     fn table(&mut self, f: &mut Frame, app: &mut App, list: Rect, t: Theme) {
@@ -860,7 +884,7 @@ fn tail_clip(s: &str, w: u16) -> String {
     format!("…{}", &s[start..])
 }
 
-fn spectrum(f: &mut Frame, r: Rect, app: &App, t: Theme) {
+fn spectrum(f: &mut Frame, r: Rect, app: &App, t: Theme, field: pointer::Field) {
     let Some(frame) = app.analysis(app.visual_time()) else {
         return;
     };
@@ -874,6 +898,7 @@ fn spectrum(f: &mut Frame, r: Rect, app: &App, t: Theme) {
         let a = i as usize * BANDS / bars as usize;
         let b = (i + 1) as usize * BANDS / bars as usize;
         let value = frame.bands[a..b].iter().copied().fold(0., f32::max);
+        let value = field.bar((i as f32 + 0.5) / bars as f32, value);
         let height = (value * (r.height as f32 - 0.3) * 8.).round() as u16;
         for row in 0..r.height {
             let index = height.max(1).saturating_sub(row * 8).min(8) as usize;

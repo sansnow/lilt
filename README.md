@@ -61,6 +61,8 @@ Click the playback icons or use **p** for previous, **n** for next, **Space** fo
 
 The background takes its tint from the cover. Press **w** to cycle through **Wave**, **Sphere**, **Cube** and **Spectrum**. Open a specific visualizer directly with `:sphere`, `:wave`, `:cube` or `:spectrum`. **W** expands it across the terminal. Use **v** to hide or show it and **z** to toggle the cover. Lilt remembers your chosen visualizer and visibility settings.
 
+Move the mouse over the visualizer to bend the wave, turn the sphere or cube, or pull the spectrum bars toward the pointer. The effect fades when the pointer stops. Clicking the visualizer still cycles modes.
+
 Lilt analyzes the decoded song before playback volume and mute. It estimates the dominant pitch and tempo, tracks changes in the frequency spectrum and uses transients to follow the beat. Wave models a damped string with a twisting ribbon. Sphere projects a rotating, shaded wire globe with a rim that flares on hits. Cube rotates in perspective, and the peaks in Spectrum fall between hits. The theme and artwork supply the colors.
 
 Press **c** in Now Playing or enter `:captions` to swap the cover for a scrolling lyrics panel. The visualizer stays alongside it when space allows. Click a line, scroll over the lyrics or use **PgUp** and **PgDn** to seek between timed lines or read plain text. Press **c** again to restore the cover. Outside Now Playing, **c** still asks before clearing the queue.
