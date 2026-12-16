@@ -11,8 +11,11 @@ pub(super) struct Motion {
     output: bool,
     bands: [f32; BANDS],
     trace: [f32; TRACE],
-    pulses: [f32; 32],
-    delay: f32,
+    peaks: [f32; BANDS],
+    falls: [f32; BANDS],
+    string: StringWave,
+    pitch: f32,
+    tempo: f32,
     phase: f32,
     level: f32,
     bass: f32,
@@ -30,8 +33,11 @@ impl Default for Motion {
             output: false,
             bands: [0.; BANDS],
             trace: [0.; TRACE],
-            pulses: [0.; 32],
-            delay: 0.,
+            peaks: [0.; BANDS],
+            falls: [0.; BANDS],
+            string: StringWave::default(),
+            pitch: 0.45,
+            tempo: 0.,
             phase: 0.,
             level: 0.,
             bass: 0.,
@@ -56,9 +62,54 @@ fn sample(values: &[f32], x: f32) -> f32 {
     values[i] * (1. - blend) + values[(i + 1).min(last)] * blend
 }
 
+// One string with pinned ends. A pluck near the bridge travels in both
+// directions, reflects at the ends and slowly dissipates. The tension follows
+// the pulse of the recording. Fixed-size storage keeps the simulation
+// independent of terminal resolution.
+const NODES: usize = 65;
+struct StringWave {
+    y: [f32; NODES],
+    velocity: [f32; NODES],
+}
+
+impl Default for StringWave {
+    fn default() -> Self {
+        Self {
+            y: [0.; NODES],
+            velocity: [0.; NODES],
+        }
+    }
+}
+
+impl StringWave {
+    fn step(&mut self, dt: f32, tempo: f32, pitch: f32, force: f32) {
+        let speed = 42. + 14. * tempo;
+        // Split late frames so speed * step < 1 (the wave equation's
+        // stability limit). Use semi-implicit Euler and viscous damping.
+        let steps = (dt * 120.).ceil().max(1.) as usize;
+        let h = dt / steps as f32;
+        let damp = (-4.5 * h).exp();
+        let center = (NODES - 1) as f32 * (0.36 + 0.28 * pitch);
+        for _ in 0..steps {
+            for i in 1..NODES - 1 {
+                let bend = self.y[i - 1] + self.y[i + 1] - 2. * self.y[i];
+                let weight = (1. - (i as f32 - center).abs() / 4.).max(0.);
+                let acceleration = speed * speed * bend - 34. * self.y[i] + force * weight;
+                self.velocity[i] = (self.velocity[i] + acceleration * h) * damp;
+            }
+            for (node, velocity) in self.y.iter_mut().zip(&self.velocity) {
+                *node += velocity * h;
+            }
+        }
+    }
+}
+
 impl Motion {
     pub(super) fn tick(&mut self, app: &App) {
-        let now = Instant::now();
+        self.tick_at(app, Instant::now());
+    }
+
+    fn tick_at(&mut self, app: &App, now: Instant) {
         let pos = app.visual_time();
         let output = app.monitor.is_some();
         if output != self.output
@@ -73,15 +124,15 @@ impl Motion {
         self.last = now;
         self.position = Some(pos);
         self.output = output;
-        let (frame, gain) = if let Some(monitor) = &app.monitor {
-            (monitor.frame(), 1.)
+        let playing = app.player.active && !app.player.paused;
+        let frame = if let Some(monitor) = &app.monitor {
+            monitor.frame()
+        } else if playing {
+            app.media.frame(pos)
         } else {
-            if !app.player.active || app.player.paused {
-                return;
-            }
-            (app.media.frame(pos), app.visual_gain())
+            return;
         };
-        let lyric = if app.player.active && !app.player.paused && app.visual_gain() > 0. {
+        let lyric = if playing && !output {
             app.media
                 .lyrics
                 .cue(pos)
@@ -89,36 +140,50 @@ impl Motion {
         } else {
             0.
         };
-        self.advance(frame, gain, lyric, dt);
+        self.advance(frame, lyric, dt);
     }
 
-    fn advance(&mut self, frame: Option<&Analysis>, gain: f32, lyric: f32, dt: f32) {
-        // Keep loudness, spectral balance, and new onsets separate. A sustained
-        // chord should never produce the same impulse as a fresh kick.
+    fn advance(&mut self, frame: Option<&Analysis>, lyric: f32, dt: f32) {
+        // Scale relative to the recent peak in the decoded song, before mpv
+        // applies replay gain, output volume or mute. Keep pitch independent of
+        // energy and retain the last note through a drum or breath.
+        let reference = frame.map_or(1., |f| f.reference.max(0.004));
         let response = |f: fn(&Analysis) -> f32, scale: f32| {
-            gain * (1. - (-frame.map_or(0., f) * scale).exp())
+            1. - (-frame.map_or(0., f) / reference * scale).exp()
         };
-        follow(&mut self.level, response(|s| s.level, 6.), dt, 15.);
-        follow(&mut self.bass, response(|s| s.bass, 9.), dt, 12.);
-        follow(&mut self.mids, response(|s| s.mids, 10.), dt, 17.);
-        follow(&mut self.treble, response(|s| s.treble, 30.), dt, 22.);
-        follow(&mut self.hit, response(|s| s.attack, 16.), dt, 10.);
-        self.lyric = lyric * gain;
+        follow(&mut self.level, response(|s| s.level, 1.6), dt, 12.);
+        follow(&mut self.bass, response(|s| s.bass, 2.1), dt, 10.);
+        follow(&mut self.mids, response(|s| s.mids, 2.0), dt, 14.);
+        follow(&mut self.treble, response(|s| s.treble, 5.), dt, 20.);
+        let strike = frame.map_or(0., |f| f.onset.max(1.5 * f.attack / reference).min(1.));
+        follow(&mut self.hit, strike, dt, 9.);
+        let ease = 1. - (-dt * 8.).exp();
+        if let Some(note) = frame.filter(|f| f.pitch_hz > 0.) {
+            let pitch = ((note.pitch_hz / 66.).log2() / 4.5).clamp(0., 1.);
+            self.pitch += (pitch - self.pitch) * ease;
+        }
+        let tempo = frame.map_or(0., |f| f.bpm / 60.);
+        self.tempo += (tempo - self.tempo) * (1. - (-dt * 3.).exp());
+        self.lyric = lyric * self.level;
         for (i, value) in self.trace.iter_mut().enumerate() {
-            let sample = frame.map_or(0., |f| f.trace[i]);
-            *value += (gain * (sample * 4.5).tanh() - *value) * (1. - (-dt * 22.).exp());
+            let sample = frame.map_or(0., |f| f.trace[i] / reference);
+            *value += ((sample * 0.75).tanh() - *value) * (1. - (-dt * 16.).exp());
         }
         for (i, value) in self.bands.iter_mut().enumerate() {
-            follow(value, frame.map_or(0., |f| f.bands[i]) * gain, dt, 15.);
+            follow(value, frame.map_or(0., |f| f.bands[i]), dt, 13.);
+            // Ballistic peak markers fall freely until the column catches up.
+            self.falls[i] += 3.8 * dt;
+            self.peaks[i] -= self.falls[i] * dt;
+            if self.peaks[i] <= *value {
+                self.peaks[i] = *value;
+                self.falls[i] = 0.;
+            }
         }
-        self.delay += dt * 60.;
-        while self.delay >= 1. {
-            self.pulses.rotate_right(1);
-            self.pulses[0] = self.hit + 0.36 * self.lyric;
-            self.delay -= 1.;
-        }
-        let spin = 2.4 * self.level + 2.1 * self.bass + 4.8 * self.hit + 1.8 * self.lyric;
+        let spin =
+            (2.3 + self.tempo * 1.1) * self.level + 1.6 * self.bass + 3.2 * self.hit + self.lyric;
         self.phase = (self.phase + dt * spin) % (100. * TAU);
+        let force = 132. * self.hit + 70. * self.lyric + 36. * self.bass * self.phase.sin();
+        self.string.step(dt, self.tempo, self.pitch, force);
     }
 
     fn magnitude(&self, x: f32) -> f32 {
@@ -177,141 +242,153 @@ impl Motion {
         dots.render(f, t, |x, _| gradient(a, b, x));
     }
 
-    // A low-pass version of the PCM trace steers a family of flowing curves.
-    // The last half-second of attacks travels from the middle to both edges.
+    // Perspective ribbons trace the elastic string. Pitch controls the
+    // wavelength, attack displaces the string and the decoded waveform bends
+    // the front edge. Shallow back strands fade into the stage.
     fn wave(&self, dots: &mut Canvas) {
         let mid = (dots.height / 2) as f32;
         let p = self.phase;
-        let strands = (dots.height / 6).clamp(3, 9);
+        let strands = (dots.height / 8).clamp(3, 9);
+        let cycles = 1.04 + 1.52 * self.pitch;
         for x in 0..dots.width {
             let u = x as f32 / (dots.width - 1) as f32;
             let edge = (PI * u).sin().max(0.).sqrt();
-            let distance = (2. * u - 1.).abs();
-            let delay = distance * (self.pulses.len() - 1) as f32;
-            let pulse = sample(&self.pulses, delay);
-            let angle = u * TAU;
-            let index = u * (TRACE - 1) as f32;
-            let trace = (sample(&self.trace, index - 1.)
-                + 2. * sample(&self.trace, index)
-                + sample(&self.trace, index + 1.))
+            let theta = (u - 0.5) * TAU;
+            let bend = sample(&self.string.y, u * (NODES - 1) as f32);
+            let idx = u * (TRACE - 1) as f32;
+            let pcm = (sample(&self.trace, idx - 1.)
+                + 2. * sample(&self.trace, idx)
+                + sample(&self.trace, idx + 1.))
                 * 0.25;
-            let lift = 0.38 * self.mids * (1.45 * angle - p * 0.74).sin()
-                + 0.18 * self.level * (2.4 * angle + p * 0.63).sin()
-                + 0.29 * trace;
-            let swell = 0.44 * self.bass + 0.54 * pulse + 0.15 * self.lyric;
-            for n in 0..=strands {
-                let z = 2. * n as f32 / strands as f32 - 1.;
-                let curl = (1.7 * angle - p + 1.5 * z).sin();
-                let fold = (3. * angle + p * 0.82 - z).cos();
-                let ripple = self.treble * 0.09 * (6. * angle - 1.4 * p + 2. * z).sin();
+            let lift = 0.33 * self.mids * (theta * cycles - p * 0.8).sin()
+                + 0.56 * bend.tanh()
+                + 0.19 * pcm;
+            let width = 0.38 * self.level + 0.30 * self.bass + 0.15 * self.lyric;
+            let twist = theta * (cycles + 0.34) + p * 0.64;
+            for i in 0..=strands {
+                let z = i as f32 / strands as f32;
+                let depth = (z - 0.5) * 2.;
+                let shear = depth * (1.18 + 0.65 * self.hit);
+                let strand = (twist - shear + bend * 0.37).sin();
+                let harmonic = (2. * theta * cycles - p + depth).sin();
                 let shape = lift
-                    + swell * (0.74 * curl + 0.26 * fold)
-                    + z * (0.16 * self.level + 0.24 * pulse)
-                    + ripple;
-                let y = mid + (mid - 1.) * edge * (1.5 * shape).tanh();
-                let light = 0.23 + 0.82 * z.abs().powi(3) + 0.30 * pulse;
-                dots.strand(n, x, y, light);
+                    + width * strand
+                    + depth * 0.22 * self.level
+                    + 0.15 * self.treble * harmonic;
+                let y = mid + (mid - 1.) * edge * (1.25 * shape).tanh();
+                // The folded surface catches light as the crest turns toward us.
+                let glint = (twist - shear).cos().max(0.).powi(6);
+                let light = if i == strands {
+                    1.1 + glint * 0.24 + self.hit * 0.16
+                } else if i == 0 {
+                    0.78 + self.lyric * 0.23
+                } else {
+                    0.24 + 0.43 * z + 0.14 * self.hit + 0.21 * glint
+                };
+                dots.strand(i, x, y, light);
             }
         }
     }
 
-    // Spin a latitude mesh in three dimensions, then perspective-project it onto
-    // the Braille lattice. Fixed sampling keeps the dots attached as it pulses.
-    fn globe(&self, dots: &mut Canvas, aspect: f32, radius: f32, scale: f32) {
+    // Rotate a wire globe in 3D, clipping back-facing lines before the
+    // perspective divide. A tilted light, receding meridians and a restrained
+    // standing wave on the surface make the depth legible even without color.
+    fn globe(&self, dots: &mut Canvas, aspect: f32, radius: f32) {
         let cx = (dots.width - 1) as f32 * 0.5;
         let cy = (dots.height - 1) as f32 * 0.53;
-        let bands = (radius * 1.16).round().clamp(8., 64.) as usize;
-        let spin = self.phase * 0.22;
-        let (st, ct) = (0.50 + 0.30 * (self.phase * 0.07).sin()).sin_cos();
-        let (sr, cr) = (-0.40 + 0.20 * (self.phase * 0.05).cos()).sin_cos();
-        for row in 0..=bands {
-            let lat = row as f32 / bands as f32;
-            let (y, ring) = (PI * (lat - 0.5)).sin_cos();
-            // Quantize meridians so they converge at the poles.
-            let count = (TAU * radius / 1.84).round().max(8.) as usize;
-            let stride = if ring < 0.18 {
-                4
-            } else if ring < 0.45 {
-                2
-            } else {
-                1
-            };
-            let pulse = 1. + 0.046 * self.magnitude(lat) + 0.025 * self.lyric;
-            for col in (0..count).step_by(stride) {
-                let longitude = TAU * col as f32 / count as f32;
-                let (s, c) = (spin + longitude + 0.26 * y).sin_cos();
-                let (x, z) = (ring * c, ring * s);
-                let (v, z) = (y * ct - z * st, y * st + z * ct);
-                if z < 0.20 {
-                    continue;
-                }
-                let (x, y) = (x * cr - v * sr, x * sr + v * cr);
-                let d = radius * scale * pulse / (1. - z * 0.20);
-                let light = (-0.54 * x - 0.60 * y + 0.59 * z).max(0.);
-                let glint = (longitude * 5. + y * 3.).cos().max(0.).powi(6);
-                let intensity =
-                    0.29 + z * 0.38 + light.powi(3) * (0.82 + 0.16 * self.hit) + glint * z * 0.26;
-                dots.dot(
-                    (cx + x * aspect * d).round() as usize,
-                    (cy + y * d).round() as usize,
-                    intensity,
+        let p = self.phase;
+        let spin = p * 0.21;
+        let (st, ct) = (0.36 + 0.22 * (p * 0.09).sin() + 0.23 * self.pitch).sin_cos();
+        let (sr, cr) = (-0.46 + 0.14 * (p * 0.06).sin()).sin_cos();
+        let parallels = ((dots.height / 20).clamp(2, 8)) as i32;
+        let mut previous = None;
+        let mut project = |lat: f32, longitude: f32, emphasis: f32, start: bool| {
+            let (y, ring) = lat.sin_cos();
+            let (s, c) = (longitude + spin + 0.23 * y * self.mids).sin_cos();
+            let (x, z) = (ring * c, ring * s);
+            let (v, z) = (y * ct - z * st, y * st + z * ct);
+            if z < 0.18 {
+                previous = None;
+                return;
+            }
+            let (x, y) = (x * cr - v * sr, x * sr + v * cr);
+            let ripple = 0.035 * self.mids * ring * (3. * longitude + 4. * lat - p).sin()
+                + 0.025 * self.hit * (lat * 6. - p).cos();
+            let d = radius * (1. + ripple) / (1. - z * 0.18);
+            let light = (-0.56 * x - 0.62 * y + 0.56 * z).max(0.);
+            let intensity = 0.19 + 0.48 * z + light.powi(2) * 0.74 + emphasis;
+            let point = (cx + x * aspect * d, cy + y * d);
+            if !start && let Some(from) = previous {
+                dots.line(from, point, intensity);
+            }
+            previous = Some(point);
+        };
+        // Connect adjacent projected samples instead of oversampling each
+        // meridian. The line rasterizer covers gaps through a steep turn.
+        let n = ((radius * aspect.max(1.) * 0.6).ceil() as usize).max(6);
+        let meridians = parallels * 2 + 4;
+        for row in -parallels..=parallels {
+            let lat = row as f32 / (parallels + 1) as f32 * PI * 0.5;
+            for i in 0..=4 * n {
+                project(
+                    lat,
+                    i as f32 * TAU / (4 * n) as f32,
+                    if row == 0 { 0.2 } else { 0. },
+                    i == 0,
                 );
             }
         }
+        for col in 0..meridians {
+            let longitude = col as f32 * TAU / meridians as f32;
+            for i in 0..=2 * n {
+                let lat = (i as f32 / (2 * n) as f32 - 0.5) * PI;
+                project(lat, longitude, 0., i == 0);
+            }
+        }
     }
 
-    // Reflect the frequency axis so kicks raise both shoulders.
     fn sphere(&self, dots: &mut Canvas, aspect: f32) {
         let cx = (dots.width - 1) as f32 * 0.5;
         let cy = (dots.height - 1) as f32 * 0.5;
-        let radius = 0.89 * cy.min(cx / aspect);
+        let center = cy * 1.06;
+        let radius = 0.94 * cy.min(cx / aspect);
         let p = self.phase;
-        let kick = (1.4 * self.hit + 0.44 * self.bass.powi(2)).min(1.);
-        let core = 0.60 + 0.07 * self.level + 0.07 * self.bass + 0.055 * kick;
-        self.globe(dots, aspect, radius * 0.54, core / 0.66);
-        let count = (TAU * radius * aspect.max(1.) * 1.35).ceil() as usize;
-        let layers = (radius / 6.).clamp(2., 8.) as usize;
+        let kick = (1.25 * self.hit + 0.19 * self.bass.powi(2)).min(1.);
+        let core = 0.59 + 0.055 * self.level + 0.06 * self.bass + 0.05 * kick;
+        self.globe(dots, aspect, radius * core * 0.93);
+
+        // Mirror the spectrum on a single halo. A kick pushes two lobes
+        // out of the rim, with the geometry bounded by the viewport.
+        let count = (TAU * radius * aspect.max(1.) * 1.2).ceil() as usize;
+        let layers = (radius / 14.).clamp(1., 4.) as usize;
         for i in 0..count {
             let theta = TAU * i as f32 / count as f32;
             let (dx, dy) = theta.sin_cos();
             let angle = theta.min(TAU - theta);
-            let band = self.magnitude((angle / PI).powf(1.55));
-            let shoulder = (angle - 0.69 - 0.04 * (p * 0.9).sin()) / (0.17 + 0.05 * self.bass);
-            let ears = (-shoulder * shoulder).exp() * (0.12 * self.bass + 0.43 * kick);
-            let ripple = 0.04 * self.mids * (6. * angle - p).sin()
-                + 0.03 * self.treble * (14. * angle + 1.8 * p).sin();
-            let crest = 0.058 * self.hit * (9. * angle + 2. * p).sin()
-                + 0.035 * self.lyric * (5. * angle - p).cos();
-            let rim = core + 0.02 + 0.105 * band + 0.042 * self.level + ripple;
-            let center = cy * 1.06;
+            let band = self.magnitude((angle / PI).powf(1.5));
+            let shoulder = (angle - 0.62 - 0.18 * self.pitch) / (0.20 + 0.06 * self.bass);
+            let flare = (-shoulder * shoulder).exp() * (0.082 * self.bass + 0.44 * kick);
+            let ripple = 0.045 * self.mids * (5. * angle - p).sin()
+                + 0.028 * self.treble * (11. * angle + 1.8 * p).sin()
+                + 0.035 * self.lyric * (4. * angle - p).cos();
+            let extra = (0.04 + 0.13 * band.powi(2) + flare + ripple).max(0.025);
             let vertical = if dy > 0. { center } else { 2. * cy - center };
-            let limit = 0.99 / (dy.abs() * radius / vertical).max(dx.abs() * aspect * radius / cx);
-            let extra = (rim + ears + crest - core).max(0.02);
-            let room = limit - core;
-            let outer = core + extra / (1. + (extra / room).powi(6)).powf(1. / 6.);
+            let limit = 0.98 / (dy.abs() * radius / vertical).max(dx.abs() * aspect * radius / cx);
+            let outer = core + extra / (1. + (extra / (limit - core)).powi(6)).powf(1. / 6.);
             let mut dot = |distance: f32, light: f32| {
                 let x = cx + dx * radius * distance * aspect;
                 let y = center - dy * radius * distance;
                 dots.dot(x.round() as usize, y.round() as usize, light);
             };
-            // Keep individual strands visible even on a large, loud frame.
-            if radius > 25. {
-                dot(core - 1. / radius, 1.08);
-            }
-            for n in 0..=layers {
+            dot(core, 0.96 + 0.27 * dy - 0.13 * dx);
+            for n in 1..=layers {
                 let z = n as f32 / layers as f32;
-                let light = if n == 0 {
-                    1.15 + 0.26 * kick
-                } else if n == layers {
-                    0.92 + 0.17 * self.hit
+                let light = if n == layers {
+                    0.73 + 0.46 * kick + 0.16 * band
                 } else {
-                    0.33 + 0.25 * z
+                    0.22 + 0.14 * z
                 };
                 dot(core + z * (outer - core), light);
-            }
-            if i % 5 == 0 && kick > 0.14 {
-                let spray = (0.5 + 0.5 * (37. * theta + 3. * p).sin()) * kick;
-                dot((outer + 0.14 * spray).min(limit), 0.65 * spray);
             }
         }
     }
@@ -384,8 +461,15 @@ impl Motion {
         let n = r.width.div_ceil(2);
         for i in 0..n {
             let u = i as f32 / (n - 1).max(1) as f32;
-            let amplitude = self.magnitude(u).powf(1.15);
+            let amplitude = self.magnitude(u).powf(1.35);
             let height = (amplitude * f32::from(r.height) * 8.).round().max(1.) as u16;
+            let peak = sample(&self.peaks, u * (BANDS - 1) as f32).powf(1.35);
+            let top = (peak * (r.height - 1) as f32).round() as u16;
+            if top > height.div_ceil(8) {
+                f.buffer_mut()[(r.x + i * 2, r.bottom() - 1 - top)]
+                    .set_char('▔')
+                    .set_fg(gradient(a, b, u));
+            }
             for y in 0..height.div_ceil(8).min(r.height) {
                 let idx = (height - y * 8).min(8) - 1;
                 f.buffer_mut()[(r.x + i * 2, r.bottom() - 1 - y)]
@@ -542,50 +626,107 @@ mod tests {
         assert!(steady > quiet && render(&music).0 > steady * 1.3);
     }
 
-    #[test]
-    fn geometry_follows_sound_volume_and_timed_lyrics() {
-        let frame = Analysis {
+    fn chord() -> Analysis {
+        Analysis {
             bands: [0.6; BANDS],
             level: 0.28,
             bass: 0.22,
             mids: 0.12,
             treble: 0.025,
             attack: 0.14,
+            pitch_hz: 220.,
+            bpm: 120.,
+            onset: 0.6,
+            reference: 0.28,
             trace: std::array::from_fn(|n| (n as f32 * 0.4).sin() * 0.25),
-        };
-        let advance = |volume, cue| {
+        }
+    }
+
+    #[test]
+    fn mute_and_volume_do_not_change_the_motion() {
+        let mut app = App::new(crate::library::Library::default()).unwrap();
+        app.media.frames.push(chord());
+        app.player.active = true;
+        let render = |app: &App| {
             let mut motion = Motion::default();
-            for _ in 0..4 {
-                motion.advance(Some(&frame), volume, cue, 1. / 60.);
+            for _ in 0..16 {
+                motion.tick_at(app, motion.last + std::time::Duration::from_millis(16));
+            }
+            assert!(motion.phase > 0.);
+            let mut sphere = Canvas::new(Rect::new(0, 0, 80, 22));
+            motion.sphere(&mut sphere, 1.);
+            (
+                draw(&motion, false),
+                draw(&motion, true),
+                sphere.cells,
+                motion.bands,
+                motion.peaks,
+            )
+        };
+        let original = render(&app);
+        app.db.volume = 0;
+        assert_eq!(original, render(&app));
+        app.db.volume = 100;
+        app.player.muted = true;
+        assert_eq!(original, render(&app));
+    }
+
+    #[test]
+    fn geometry_follows_pitch_tempo_attacks_and_timed_lyrics() {
+        let advance = |frame, cue| {
+            let mut motion = Motion::default();
+            for _ in 0..28 {
+                motion.advance(Some(&frame), cue, 1. / 60.);
             }
             motion
         };
-        let muted = advance(0., 1.);
-        let quiet = advance(0.1, 0.);
-        let mut loud = advance(1., 0.);
-        let words = advance(1., 1.);
-        assert_eq!(muted.phase, 0.);
-        assert!(loud.phase > quiet.phase && loud.bass > quiet.bass);
-        let rows = |motion: &Motion| {
-            draw(motion, false)
+        let mut music = advance(chord(), 0.);
+        let words = advance(chord(), 1.);
+        let note = advance(
+            Analysis {
+                pitch_hz: 880.,
+                ..chord()
+            },
+            0.,
+        );
+        let slower = advance(
+            Analysis {
+                bpm: 80.,
+                ..chord()
+            },
+            0.,
+        );
+        let steady = advance(
+            Analysis {
+                attack: 0.,
+                onset: 0.,
+                ..chord()
+            },
+            0.,
+        );
+        assert!(music.phase > slower.phase && music.pitch < note.pitch);
+        assert_ne!(draw(&music, false), draw(&note, false));
+        for cube in [false, true] {
+            assert_ne!(draw(&music, cube), draw(&slower, cube));
+            assert_ne!(draw(&music, cube), draw(&words, cube));
+            assert_ne!(draw(&music, cube), draw(&steady, cube));
+        }
+        let before = draw(&music, false);
+        for _ in 0..12 {
+            music.advance(Some(&chord()), 0., 1. / 60.);
+        }
+        assert_ne!(before, draw(&music, false));
+        music.advance(None, 0., 0.1);
+        assert!(music.peaks[0] > music.bands[0]);
+        for _ in 0..120 {
+            music.advance(None, 0., 1. / 60.);
+        }
+        assert_eq!(
+            draw(&music, false)
                 .chunks(96)
                 .filter(|row| row.iter().any(|dot| *dot != 0))
-                .count()
-        };
-        assert_eq!(rows(&muted), 1);
-        assert!(rows(&quiet) < rows(&loud));
-        for cube in [false, true] {
-            assert_ne!(draw(&loud, cube), draw(&quiet, cube));
-            assert_ne!(draw(&loud, cube), draw(&words, cube));
-        }
-        let cube = draw(&loud, true);
-        for _ in 0..12 {
-            loud.advance(Some(&frame), 1., 0., 1. / 60.);
-        }
-        assert_ne!(cube, draw(&loud, true));
-        for _ in 0..60 {
-            loud.advance(None, 0., 0., 1. / 60.);
-        }
-        assert_eq!(rows(&loud), 1);
+                .count(),
+            1
+        );
     }
 }

@@ -256,14 +256,6 @@ impl App {
         self.db.position + offset
     }
 
-    pub fn visual_gain(&self) -> f32 {
-        if self.player.muted {
-            0.
-        } else {
-            f32::from(self.db.volume) / 100.
-        }
-    }
-
     pub fn poll(&mut self) -> Result<()> {
         if let Some(Dialog::Input(crate::input::Prompt::Path(state), text)) = &mut self.dialog {
             state.poll(text);

@@ -874,7 +874,7 @@ fn spectrum(f: &mut Frame, r: Rect, app: &App, t: Theme) {
         let a = i as usize * BANDS / bars as usize;
         let b = (i + 1) as usize * BANDS / bars as usize;
         let value = frame.bands[a..b].iter().copied().fold(0., f32::max);
-        let height = (value * app.visual_gain() * (r.height as f32 - 0.3) * 8.).round() as u16;
+        let height = (value * (r.height as f32 - 0.3) * 8.).round() as u16;
         for row in 0..r.height {
             let index = height.max(1).saturating_sub(row * 8).min(8) as usize;
             if index == 0 {

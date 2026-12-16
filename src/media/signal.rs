@@ -18,7 +18,93 @@ pub struct Analysis {
     pub mids: f32,
     pub treble: f32,
     pub attack: f32,
+    pub pitch_hz: f32,
+    pub bpm: f32,
+    pub onset: f32,
+    pub reference: f32,
     pub trace: [f32; TRACE],
+}
+
+// Keep a running autocorrelation of onset strength over a few seconds.
+// The lag range covers 64–201 BPM with one extra tap on each side for
+// sub-frame interpolation. A second beat helps reject syncopated off-beats.
+const TAPS: usize = 90;
+struct Rhythm {
+    history: [f32; TAPS],
+    dot: [f32; TAPS],
+    norm: [f32; TAPS],
+    frames: usize,
+    bpm: f32,
+}
+
+impl Rhythm {
+    fn push(&mut self, onset: f32) -> f32 {
+        self.history.copy_within(..TAPS - 1, 1);
+        self.history[0] = onset;
+        self.frames += 1;
+        for lag in 13..TAPS {
+            let prev = self.history[lag];
+            self.dot[lag] = 0.993 * self.dot[lag] + 2. * prev * onset;
+            self.norm[lag] = 0.993 * self.norm[lag] + prev * prev + onset * onset;
+        }
+        if self.frames < 48 || !self.frames.is_multiple_of(8) {
+            return self.bpm;
+        }
+        let score = |lag: usize| self.dot[lag] / (self.norm[lag] + 1e-4);
+        let frames_per_minute = 60. * RATE as f32 / HOP as f32;
+        let mut best = 0;
+        let mut strongest = 0.24;
+        for lag in 14..=44 {
+            if self.frames <= 2 * lag {
+                break;
+            }
+            let pulse = score(lag) + 0.33 * score(lag * 2);
+            let locked = (frames_per_minute / lag as f32 - self.bpm).abs() < 8.;
+            let weighted = if locked { pulse * 1.24 } else { pulse };
+            if weighted > strongest {
+                best = lag;
+                strongest = weighted;
+            }
+        }
+        if best == 0 || self.history[..48].iter().all(|&hit| hit < 0.04) {
+            self.bpm = 0.;
+        } else {
+            let offset = peak_offset([score(best - 1), score(best), score(best + 1)]);
+            let candidate = frames_per_minute / (best as f32 + offset);
+            self.bpm = if self.bpm == 0. {
+                candidate
+            } else {
+                self.bpm + 0.25 * (candidate - self.bpm)
+            };
+        }
+        self.bpm
+    }
+}
+
+fn peak_offset([lo, mid, hi]: [f32; 3]) -> f32 {
+    ((hi - lo) / (2. * (2. * mid - lo - hi)).max(1e-6)).clamp(-0.5, 0.5)
+}
+
+// Interpolate the dominant tonal peak between FFT bins. No pitch is assigned
+// to silence, percussive noise, or material outside the useful melodic range.
+fn pitch(power: &[f32; SIZE / 2]) -> f32 {
+    let mut bin = 3;
+    let mut total = 0.;
+    for i in 3..80 {
+        total += power[i];
+        if power[i] > power[bin] {
+            bin = i;
+        }
+    }
+    if power[bin] < 0.001
+        || power[bin] < total * 0.07
+        || power[bin] < power[bin - 1]
+        || power[bin] < power[bin + 1]
+    {
+        return 0.;
+    }
+    let offset = peak_offset([bin - 1, bin, bin + 1].map(|i| power[i].max(1e-10).ln()));
+    (bin as f32 + offset) * RATE as f32 / SIZE as f32
 }
 
 pub(super) struct Analyzer {
@@ -27,7 +113,14 @@ pub(super) struct Analyzer {
     edges: [usize; BANDS + 1],
     pcm: [f32; SIZE],
     data: [Complex<f32>; SIZE],
+    dynamics: Dynamics,
+}
+
+pub(crate) struct Dynamics {
     envelope: f32,
+    reference: f32,
+    previous: [f32; BANDS],
+    rhythm: Rhythm,
 }
 
 impl Analyzer {
@@ -42,7 +135,7 @@ impl Analyzer {
             edges,
             pcm: [0.; SIZE],
             data: [Complex::default(); SIZE],
-            envelope: 0.,
+            dynamics: Dynamics::default(),
         }
     }
 
@@ -61,15 +154,6 @@ impl Analyzer {
         }
         self.fft.process(&mut self.data);
         let power: [f32; SIZE / 2] = std::array::from_fn(|i| self.data[i].norm_sqr());
-        let bands = std::array::from_fn(|i| {
-            let peak = power[self.edges[i]..self.edges[i + 1]]
-                .iter()
-                .copied()
-                .fold(0., f32::max);
-            let db = 10. * (peak.max(1e-8) / 65536.).log10();
-            ((db + 68. + 12. * i as f32 / BANDS as f32) / 60.).clamp(0., 1.)
-        });
-
         // Integrate energy in linear space. The log-scaled spectrum is useful
         // for bars but masks most of the dynamic range of drums and voices.
         let rms =
@@ -77,11 +161,12 @@ impl Analyzer {
         let bass = rms(&power[1..8]); // up to 187 Hz
         let mids = rms(&power[8..150]); // through 3.5 kHz
         let treble = rms(&power[150..]);
-        let level = (bass * bass + mids * mids + treble * treble).sqrt();
-        let transient = 0.65 * bass + 0.35 * level;
-        let attack = (transient - self.envelope).max(0.);
-        self.envelope += (transient - self.envelope) * 0.16;
-
+        let peaks = std::array::from_fn(|i| {
+            power[self.edges[i]..self.edges[i + 1]]
+                .iter()
+                .copied()
+                .fold(0., f32::max)
+        });
         // A short, downsampled oscilloscope trace, triggered at a rising edge
         // near the middle of the frame to keep steady notes visually coherent.
         let origin = (HOP / 2..HOP)
@@ -92,6 +177,57 @@ impl Analyzer {
             let start = origin + i * step;
             self.pcm[start..start + step].iter().sum::<f32>() / step as f32
         });
+        self.dynamics
+            .measure([bass, mids, treble], peaks, pitch(&power), trace)
+    }
+}
+
+impl Default for Dynamics {
+    fn default() -> Self {
+        Self {
+            envelope: 0.,
+            reference: 0.,
+            previous: [0.; BANDS],
+            rhythm: Rhythm {
+                history: [0.; TAPS],
+                dot: [0.; TAPS],
+                norm: [0.; TAPS],
+                frames: 0,
+                bpm: 0.,
+            },
+        }
+    }
+}
+
+impl Dynamics {
+    pub(crate) fn measure(
+        &mut self,
+        [bass, mids, treble]: [f32; 3],
+        peaks: [f32; BANDS],
+        pitch_hz: f32,
+        trace: [f32; TRACE],
+    ) -> Analysis {
+        let level = (bass * bass + mids * mids + treble * treble).sqrt();
+        let transient = 0.65 * bass + 0.35 * level;
+        let attack = (transient - self.envelope).max(0.);
+        self.envelope += (transient - self.envelope) * 0.16;
+
+        // Follow the recording's peak with a slow release. Normalize visual
+        // contrasts to that reference, without changing the physical RMS
+        // values used for music recommendations. No player gain enters here.
+        self.reference = (self.reference * 0.994).max(level).max(0.004);
+        let peak_power = (256. * self.reference).powi(2);
+        let mut flux = 0.;
+        let bands = std::array::from_fn(|i| {
+            let peak = peaks[i];
+            let db = 10. * (peak / peak_power).max(1e-8).log10();
+            let band = ((db + 53. + 12. * i as f32 / BANDS as f32) / 55.).clamp(0., 1.);
+            flux += (band - self.previous[i]).max(0.).powi(2);
+            band
+        });
+        self.previous = bands;
+        let onset = (0.34 * flux.sqrt() + 0.63 * attack / self.reference - 0.12).clamp(0., 1.);
+
         Analysis {
             bands,
             level,
@@ -99,6 +235,10 @@ impl Analyzer {
             mids,
             treble,
             attack,
+            pitch_hz,
+            bpm: self.rhythm.push(onset),
+            onset,
+            reference: self.reference,
             trace,
         }
     }
@@ -115,6 +255,49 @@ mod tests {
             bytes.copy_from_slice(&sample.to_le_bytes());
         }
         audio
+    }
+
+    #[test]
+    fn interpolates_notes_and_ignores_gain_and_silence() {
+        for hz in [93.75, 220., 440., 932.] {
+            for gain in [0.045, 0.9] {
+                let mut analyzer = Analyzer::new();
+                let mut frame = None;
+                for hop in 0..60 {
+                    let mut audio = [0; HOP * 4];
+                    for (i, bytes) in audio.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+                        let t = (hop * HOP + i) as f32 / RATE as f32;
+                        bytes.copy_from_slice(&(gain * (TAU * t * hz).sin()).to_le_bytes());
+                    }
+                    frame = Some(analyzer.push(&audio));
+                }
+                let frame = frame.unwrap();
+                assert!((frame.pitch_hz - hz).abs() < 1., "{}", frame.pitch_hz);
+                assert_eq!(frame.bpm, 0.);
+                assert_eq!(frame.onset, 0.);
+            }
+        }
+    }
+
+    #[test]
+    fn picks_up_rhythm_after_repeated_onsets_and_releases_it_in_silence() {
+        for bpm in [76., 98., 120., 154.] {
+            let mut analyzer = Analyzer::new();
+            let mut tempo = 0.;
+            for hop in 0..300 {
+                let phase = (hop * HOP) as f32 / RATE as f32 * bpm / 60.;
+                let frame = analyzer.push(&tone(4, (1. - 5. * phase.fract()).max(0.) * 0.8));
+                tempo = frame.bpm;
+            }
+            assert!((tempo - bpm).abs() < 4., "expected {bpm}, got {tempo}");
+            for _ in 0..64 {
+                analyzer.push(&[0; HOP * 4]);
+            }
+            let frame = analyzer.push(&[0; HOP * 4]);
+            assert_eq!(frame.bpm, 0.);
+            assert_eq!(frame.pitch_hz, 0.);
+            assert_eq!(frame.onset, 0.);
+        }
     }
 
     #[test]
