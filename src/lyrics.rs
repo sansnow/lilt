@@ -1,19 +1,23 @@
-//! On-demand LRCLIB lookups. A job stays bound to the original audio path
-//! across skips and view changes. API details at https://lrclib.net/docs
+//! On-demand lyrics lookups. A job stays bound to the original audio path
+//! across skips and view changes.
+mod better;
+mod matching;
+mod providers;
+#[cfg(test)]
+mod test_providers;
 use crate::{
     app::App,
-    library::{Track, display_title},
+    library::{Track, display_artist, display_title},
     media::Lyrics,
 };
-use anyhow::{Context, Result, bail, ensure};
-use reqwest::{StatusCode, blocking::Client};
+use anyhow::{Context, Result, ensure};
+
 use serde::Deserialize;
 use std::{
-    io::{Read, Write},
+    io::Write,
     path::{Path, PathBuf},
     sync::mpsc::{self, Receiver, TryRecvError},
     thread,
-    time::Duration,
 };
 
 pub struct Lookup {
@@ -29,21 +33,38 @@ impl App {
     }
 
     pub fn download_lyrics(&mut self) -> Result<()> {
+        self.download_lyrics_as("")
+    }
+
+    pub fn download_lyrics_as(&mut self, credit: &str) -> Result<()> {
         let path = self.featured().context("Choose a song first")?.clone();
         ensure!(self.lookup.is_none(), "Already looking for lyrics");
-        if self.media.path.as_ref() == Some(&path) && self.media.lyrics.synced {
-            self.message("Synced lyrics already available");
+        let manual = !credit.trim().is_empty();
+        if !manual && self.media.path.as_ref() == Some(&path) && self.media.lyrics.synced {
+            self.message("Synced lyrics available · Correct with :lyrics Artist - Title");
             return Ok(());
         }
-        let track = self.db.tracks.get(&path).context("Track unavailable")?;
-        let query = Query::new(track, &path);
+        let track = self.db.track(&path).context("Track unavailable")?;
+        let mut query = Query::new(track, &path);
+        if manual {
+            let (artist, title) = credit
+                .split_once(" - ")
+                .context("Use :lyrics Artist - Title")?;
+            ensure!(
+                !artist.trim().is_empty() && !title.trim().is_empty(),
+                "Use :lyrics Artist - Title"
+            );
+            query.artist = artist.trim().to_owned();
+            query.title = title.trim().to_owned();
+            query.album.clear();
+        }
         let file = path.clone();
         let (tx, result) = mpsc::channel();
         thread::spawn(move || {
-            let _ = tx.send(fetch(query, &file));
+            let _ = tx.send(fetch(query, &file, manual));
         });
         self.lookup = Some(Lookup { path, result });
-        self.message("Finding lyrics on LRCLIB…");
+        self.message("Finding lyrics…");
         Ok(())
     }
 
@@ -62,7 +83,7 @@ impl App {
                     self.media.lyrics = lyrics;
                     self.view.lyric_scroll = None;
                 }
-                let title = self.db.tracks.get(&job.path).map_or("", display_title);
+                let title = self.db.track(&job.path).map_or("", display_title);
                 self.message(format!("{kind} lyrics saved  ·  {title}"));
             }
             Err(error) => self.message(error.to_string()),
@@ -80,9 +101,20 @@ struct Query {
 impl Query {
     fn new(track: &Track, path: &Path) -> Self {
         let title = display_title(track).trim();
-        let artist = track.artist.trim_end_matches(" - Topic").trim();
+        let known = |artist: &str| {
+            !matches!(
+                artist.trim().to_ascii_lowercase().as_str(),
+                "" | "unknown" | "unknown artist" | "various artists" | "various" | "va" | "n/a"
+            )
+        };
+        let artist = [display_artist(track), &track.album_artist]
+            .into_iter()
+            .find(|artist| known(artist))
+            .unwrap_or_default()
+            .trim();
         // Folder names are a display fallback in the library, not album tags.
         let album = if track.album == "Unknown album"
+            || track.album.to_ascii_lowercase().starts_with("mix - ")
             || path
                 .parent()
                 .and_then(Path::file_name)
@@ -94,40 +126,10 @@ impl Query {
         };
         Self {
             title: title.to_owned(),
-            artist: if artist == "Unknown artist" {
-                String::new()
-            } else {
-                artist.to_owned()
-            },
+            artist: artist.to_owned(),
             album,
             seconds: track.seconds.round() as u32,
         }
-    }
-
-    fn matches(&self, hit: &Record) -> bool {
-        let normalized = |s: &str| {
-            s.to_lowercase()
-                .chars()
-                .filter(|c| c.is_alphanumeric())
-                .collect::<String>()
-        };
-        let artist = normalized(&self.artist);
-        let other = normalized(&hit.artist);
-        let same_artist = artist == other
-            || (!artist.is_empty()
-                && !other.is_empty()
-                && [", ", " & ", " feat. "].iter().any(|sep| {
-                    self.artist
-                        .split_once(sep)
-                        .is_some_and(|(lead, _)| normalized(lead) == other)
-                        || hit
-                            .artist
-                            .split_once(sep)
-                            .is_some_and(|(lead, _)| normalized(lead) == artist)
-                }));
-        normalized(&hit.title) == normalized(&self.title)
-            && (same_artist || (artist.is_empty() && self.seconds > 0))
-            && (self.seconds == 0 || (hit.duration - f64::from(self.seconds)).abs() <= 3.)
     }
 }
 
@@ -138,6 +140,8 @@ struct Record {
     title: String,
     #[serde(rename = "artistName")]
     artist: String,
+    #[serde(default, rename = "albumName")]
+    album: String,
     duration: f64,
     #[serde(default)]
     instrumental: bool,
@@ -164,6 +168,10 @@ impl Record {
     }
 }
 
+fn stamp(ms: u64) -> String {
+    format!("{:02}:{:02}.{:03}", ms / 60000, ms / 1000 % 60, ms % 1000)
+}
+
 // Preserve the provider's word boundaries in Enhanced LRC for offline playback.
 // Fall back to the ordinary synced payload for incomplete or unfamiliar YAML.
 fn enhanced_lrc(yaml: &str) -> Option<String> {
@@ -182,9 +190,6 @@ fn enhanced_lrc(yaml: &str) -> Option<String> {
     struct Word {
         text: String,
         start_ms: u64,
-    }
-    fn stamp(ms: u64) -> String {
-        format!("{:02}:{:02}.{:03}", ms / 60000, ms / 1000 % 60, ms % 1000)
     }
     let document: Document = serde_yaml_ng::from_str(yaml).ok()?;
     let mut output = String::new();
@@ -220,112 +225,45 @@ fn enhanced_lrc(yaml: &str) -> Option<String> {
     timed.then_some(output)
 }
 
-fn request(client: &Client, route: &str, query: &[(&str, &str)]) -> Result<Option<Vec<u8>>> {
-    let response = client
-        .get(format!("https://lrclib.net/api/{route}"))
-        .query(query)
-        .send()
-        .context("Cannot reach LRCLIB · Check your connection")?;
-    match response.status() {
-        StatusCode::NOT_FOUND => return Ok(None),
-        StatusCode::TOO_MANY_REQUESTS | StatusCode::SERVICE_UNAVAILABLE => {
-            bail!("LRCLIB is busy · Try again later")
-        }
-        status if !status.is_success() => bail!("LRCLIB returned {status}"),
-        _ => {}
-    }
-    const LIMIT: u64 = 4 * 1024 * 1024;
-    let mut bytes = Vec::new();
-    response
-        .take(LIMIT + 1)
-        .read_to_end(&mut bytes)
-        .context("Interrupted lyrics download")?;
-    ensure!(bytes.len() as u64 <= LIMIT, "Lyrics response was too large");
-    Ok(Some(bytes))
+fn has_lrc(path: &Path) -> bool {
+    path.with_extension("lrc").exists() || path.with_extension("LRC").exists()
 }
 
-fn fetch(query: Query, path: &Path) -> Result<Lyrics> {
+fn fetch(query: Query, path: &Path, manual: bool) -> Result<Lyrics> {
     ensure!(
-        !path.with_extension("lrc").exists() && !path.with_extension("LRC").exists(),
-        "Existing LRC file kept"
+        !path.with_extension("lilt.lrc").exists(),
+        "Existing Lilt lyrics kept"
     );
-    let client = Client::builder()
-        .user_agent(concat!(
-            "Lilt v",
-            env!("CARGO_PKG_VERSION"),
-            " (Linux terminal music player)"
-        ))
-        .connect_timeout(Duration::from_secs(4))
-        .timeout(Duration::from_secs(10))
-        .build()?;
-    let mut params = vec![("track_name", query.title.as_str())];
-    let mut plain = None;
-    let mut instrumental = false;
-    if !query.artist.is_empty() {
-        params.push(("artist_name", query.artist.as_str()));
-        let mut exact = params.clone();
-        if !query.album.is_empty() {
-            exact.push(("album_name", &query.album));
-        }
-        let duration = query.seconds.to_string();
-        if (1..=3600).contains(&query.seconds) {
-            exact.push(("duration", &duration));
-        }
-        if let Some(bytes) = request(&client, "get", &exact)? {
-            let hit: Record = serde_json::from_slice(&bytes).context("Invalid LRCLIB response")?;
-            if query.matches(&hit) {
-                instrumental = hit.instrumental;
-                if let Some(text) = hit.text() {
-                    if Lyrics::parse(&text).synced {
-                        return save(path, &text);
-                    }
-                    plain = Some(text);
-                }
-            }
-        }
-    }
-    let search = request(&client, "search", &params).and_then(|body| {
-        body.map(|bytes| serde_json::from_slice::<Vec<Record>>(&bytes))
-            .transpose()
-            .context("Invalid LRCLIB search response")
-    });
-    let hits = match search {
-        Ok(hits) => hits,
-        Err(_) if plain.is_some() => None,
-        Err(err) => return Err(err),
-    };
-    if let Some(hits) = hits {
-        let mut hits: Vec<_> = hits.into_iter().filter(|r| query.matches(r)).collect();
-        hits.sort_by_key(|r| {
-            (
-                !r.has_word_sync,
-                (r.duration - f64::from(query.seconds)).abs() as u32,
-            )
-        });
-        for hit in hits {
-            instrumental |= hit.instrumental;
-            if let Some(text) = hit.text() {
-                if Lyrics::parse(&text).synced {
-                    return save(path, &text);
-                }
-                plain.get_or_insert(text);
-            }
-        }
-    }
-    if let Some(text) = plain {
-        return save(path, &text);
-    }
-    if instrumental {
-        bail!("LRCLIB marks this track as instrumental");
-    }
-    bail!("No matching lyrics on LRCLIB · Check title and artist")
+    let correction = has_lrc(path);
+    ensure!(
+        !correction || manual,
+        "Existing LRC file kept · Try :lyrics Artist - Title"
+    );
+    let upgrade =
+        correction || path.with_extension("txt").exists() || path.with_extension("TXT").exists();
+    let text = providers::fetch(&query, upgrade)?;
+    save(path, &text, correction)
 }
 
-fn save(audio: &Path, text: &str) -> Result<Lyrics> {
+fn save(audio: &Path, text: &str, correction: bool) -> Result<Lyrics> {
     ensure!(audio.is_file(), "Audio file moved · Lyrics not saved");
     let lyrics = Lyrics::parse(text);
-    ensure!(!lyrics.lines.is_empty(), "No lyrics found");
-    let path = audio.with_extension(if lyrics.synced { "lrc" } else { "txt" });
+    ensure!(
+        lyrics.lines.iter().any(|(_, line)| !line.is_empty()),
+        "No lyrics found"
+    );
+    // A manually corrected match may shadow a sidecar, never overwrite it.
+    ensure!(
+        !audio.with_extension("lilt.lrc").exists(),
+        "Existing Lilt lyrics kept"
+    );
+    ensure!(correction || !has_lrc(audio), "Existing LRC file kept");
+    let path = audio.with_extension(match (correction, lyrics.synced) {
+        (true, true) => "lilt.lrc",
+        (true, false) => anyhow::bail!("No synced match · Existing lyrics kept"),
+        (false, true) => "lrc",
+        (false, false) => "txt",
+    });
     let mut file = tempfile::NamedTempFile::new_in(audio.parent().context("Missing song folder")?)
         .context("Cannot write lyrics to this folder")?;
     file.write_all(text.as_bytes())?;
@@ -382,18 +320,29 @@ mod tests {
     fn lyrics_reopen_offline_and_preserve_existing_files() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("song.mp3");
-        assert!(save(&path, "No audio").is_err());
+        assert!(save(&path, "No audio", false).is_err());
         std::fs::write(&path, []).unwrap();
-        assert!(!save(&path, "Original").unwrap().synced);
-        assert!(save(&path, "Replacement").is_err());
-        assert!(save(&path, "[00:01]Synced").unwrap().synced);
-        assert!(save(&path, "[00:02]Replacement").is_err());
+        assert!(!save(&path, "Original", false).unwrap().synced);
+        assert!(save(&path, "Replacement", false).is_err());
+        assert!(save(&path, "[00:01]Synced", false).unwrap().synced);
+        assert!(save(&path, "[00:02]Replacement", false).is_err());
         assert_eq!(
             std::fs::read_to_string(path.with_extension("txt")).unwrap(),
             "Original"
         );
         let (_, lyrics) = crate::media::assets(&path);
         assert_eq!(lyrics.cue(1.5).unwrap().line, "Synced");
+        assert!(save(&path, "Plain", true).is_err());
+        save(&path, "[00:01]Corrected", true).unwrap();
+        assert!(save(&path, "[00:01]Other", true).is_err());
+        assert_eq!(
+            crate::media::assets(&path).1.cue(1.5).unwrap().line,
+            "Corrected"
+        );
+        assert_eq!(
+            std::fs::read_to_string(path.with_extension("lrc")).unwrap(),
+            "[00:01]Synced"
+        );
     }
 
     #[test]

@@ -247,9 +247,10 @@ pub(crate) fn decode(bytes: &[u8]) -> Option<DynamicImage> {
 pub(crate) fn assets(path: &Path) -> (DynamicImage, Lyrics) {
     let file = lofty::read_from_path(path).ok();
     let mut art = None;
-    let mut words = ["lrc", "LRC", "txt"]
+    let mut words = ["lilt.lrc", "lrc", "LRC", "txt", "TXT"]
         .iter()
-        .find_map(|ext| fs::read_to_string(path.with_extension(ext)).ok());
+        .filter_map(|ext| fs::read_to_string(path.with_extension(ext)).ok())
+        .find(|text| !text.trim().is_empty());
     if let Some(file) = file {
         for tag in file.tags() {
             if art.is_none()

@@ -81,7 +81,9 @@ This optional mode uses `parec` with PulseAudio or PipeWire's PulseAudio service
 
 Press **9**, **Ctrl+L** or `:lyrics` to open Lyrics. Ghostty and other graphics terminals show the cover and playback controls alongside large, synchronized lyrics on a blurred version of the artwork. Terminals without graphics support use wrapped text, block artwork and the same playback keys. **z** hides the artwork.
 
-Click **Download lyrics** when a song has no lyrics, or press **d** in Lyrics or Now Playing. Lilt requests a match from [LRCLIB](https://lrclib.net/docs) in the background. No account or API key is needed. Only an explicit lookup sends song metadata (title, artist, album and duration when available). The audio stays on your computer.
+Click **Download lyrics** or press **d** in Lyrics or Now Playing. Lilt looks for timed lyrics using [LRCLIB](https://lrclib.net/docs), then tries QQ and Kugou through [Better Lyrics](https://docs.betterlyrics.org/reference/get-lyrics). It can use plain lyrics from LRCLIB or [lyrics.ovh](https://github.com/NTag/lyrics.ovh) if no timed version matches. Only a requested lookup sends song metadata such as title, artist, album and duration to these services. Audio stays local. No account or API key is needed.
+
+For missing or misleading tags, enter `:lyrics Artist - Title` with the correct credit. If a synced file already exists, a successful timed correction goes into `Song.lilt.lrc`. Lilt reads that file first. Move it aside to restore your original or try another correction. Pressing **d** with plain lyrics already present looks for a timed upgrade.
 
 Lilt saves word or line timing in `Song.lrc`, or plain lyrics in `Song.txt`, beside the audio file. It keeps existing files intact. Lyrics appear immediately for the current song and load offline next time. If you skip during a lookup, the download stays with the original song. Click a timed line to seek, or use **j** and **k** to select one and **Enter** to jump. **Esc** resumes following playback after manual scrolling. Press **9** again or **Esc** while following playback to return to the previous view.
 
@@ -221,4 +223,4 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 ```
 
-Tests create temporary audio files and use mpv's null output. The Discord tests use a private simulated client. The suite never plays sound, changes your collection or publishes to your profile.
+Tests create temporary audio files and use mpv's null output. The Discord tests use a private simulated client. The live lyrics test is opt-in with `cargo test --locked -- --ignored`. The suite never plays sound, changes your collection or publishes to your profile.

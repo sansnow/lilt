@@ -32,6 +32,7 @@ pub(super) const HELP: &[(&str, &str)] = &[
     ("W", "Expand visualizer"),
     ("M", "Song / desktop output"),
     ("d", "Get lyrics in f or 9"),
+    (":lyrics", "Retry with Artist - Title"),
     ("Y", "Find current song online"),
     ("h/l j/k", "Full screen seek / volume"),
     ("C", "Toggle Discord sharing"),

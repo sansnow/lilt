@@ -217,6 +217,7 @@ impl App {
                 self.db.spectrum = true;
                 self.dirty = true;
             }
+            "lyrics" if !arg.trim().is_empty() => self.download_lyrics_as(arg)?,
             "lyrics" => self.lyrics_view(),
             "next" => self.next(false)?,
             "previous" | "prev" | "back" => self.previous()?,
