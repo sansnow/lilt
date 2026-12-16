@@ -39,7 +39,7 @@ struct Request {
 
 type Job = (Request, Arc<DynamicImage>);
 type Hits = Vec<(Rect, Click)>;
-type Tile = (Rect, Arc<Protocol>);
+type Tile = (Rect, Arc<Asset<Protocol>>);
 
 #[derive(Default, Clone)]
 struct Piece {
@@ -55,7 +55,7 @@ pub(super) struct Renderer {
 }
 
 impl Renderer {
-    pub(super) fn new(picker: Picker) -> Self {
+    pub(super) fn new(picker: Graphics) -> Self {
         let (tx, jobs) = mpsc::channel::<Job>();
         let (output, rx) = mpsc::channel();
         thread::spawn(move || {
@@ -151,7 +151,7 @@ impl Renderer {
 }
 
 struct Painter {
-    picker: Picker,
+    picker: Graphics,
     fonts: FontSystem,
     glyphs: SwashCache,
     cw: u32,
@@ -173,7 +173,7 @@ fn blend(p: &mut Pixel<u8>, color: [u8; 3], a: f32) {
 }
 
 impl Painter {
-    fn new(picker: Picker) -> Self {
+    fn new(picker: Graphics) -> Self {
         let cell = picker.font_size();
         Self {
             picker,
@@ -297,7 +297,7 @@ impl Painter {
     fn tile(&self, area: Rect, img: RgbImage) -> Option<Tile> {
         let protocol = self
             .picker
-            .new_protocol(
+            .encode(
                 DynamicImage::ImageRgb8(img),
                 area.as_size(),
                 Resize::Scale(None),

@@ -140,7 +140,10 @@ fn run(app: &mut App, path: &Path) -> Result<()> {
         // Terminal cursor shaders can observe the last cell repainted by the
         // backend. Publish the frame and a fixed, hidden cursor atomically.
         io::stdout().sync_update(|out| -> io::Result<()> {
-            terminal.draw(|f| ui.draw(f, app))?;
+            terminal.try_draw(|f| {
+                ui.draw(f, app);
+                ui.release_images(out, false)
+            })?;
             out.queue(MoveTo(0, 0))?;
             Ok(())
         })??;
@@ -186,6 +189,7 @@ fn run(app: &mut App, path: &Path) -> Result<()> {
             }
         }
     }
+    ui.release_images(&mut io::stdout(), true)?;
     Ok(())
 }
 

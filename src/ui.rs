@@ -1,5 +1,7 @@
 mod dialogs;
 mod gallery;
+mod graphics;
+use graphics::{Asset, Graphics};
 mod home;
 mod lyrics;
 mod now;
@@ -64,13 +66,13 @@ fn highlight(f: &mut Frame, r: Rect, t: Theme) {
     }
 }
 fn hide_art(picker: &Picker, dialog: &Option<Dialog>) -> bool {
+    use ratatui_image::picker::ProtocolType;
     !matches!(
         dialog,
         None | Some(Dialog::Input(Prompt::Search(_) | Prompt::YouTube, _))
     ) && !matches!(
         picker.protocol_type(),
-        ratatui_image::picker::ProtocolType::Halfblocks
-            | ratatui_image::picker::ProtocolType::Kitty
+        ProtocolType::Halfblocks | ProtocolType::Kitty
     )
 }
 fn scroll(f: &mut Frame, r: Rect, first: usize, count: usize, visible: usize, t: Theme) {
@@ -208,10 +210,10 @@ enum Click {
 }
 
 pub struct Ui {
-    picker: Picker,
+    picker: Graphics,
     mono: bool,
-    cover: Option<StatefulProtocol>,
-    deck_cover: Option<StatefulProtocol>,
+    cover: Option<Asset<StatefulProtocol>>,
+    deck_cover: Option<Asset<StatefulProtocol>>,
     gallery: gallery::Gallery,
     now: now::Now,
     lyrics: lyrics::Stage,
@@ -221,7 +223,7 @@ pub struct Ui {
 impl Ui {
     pub fn new(picker: Picker) -> Self {
         Self {
-            picker,
+            picker: Graphics::new(picker),
             mono: monochrome(),
             cover: None,
             deck_cover: None,
@@ -232,12 +234,20 @@ impl Ui {
         }
     }
 
+    pub fn release_images(
+        &self,
+        out: &mut impl std::io::Write,
+        exiting: bool,
+    ) -> std::io::Result<()> {
+        self.picker.flush(out, exiting)
+    }
+
     pub fn loading(&self, app: &App) -> bool {
         self.gallery.loading()
             || (!app.fullscreen && app.view.tab == Tab::Lyrics && self.lyrics.loading())
     }
     pub fn update(&mut self, app: &mut App) {
-        self.gallery.poll();
+        self.gallery.poll(&self.picker);
         let path = app.featured().cloned();
         let changed = app.media.path != path;
         app.media.follow(
@@ -257,8 +267,8 @@ impl Ui {
             self.lyrics.artwork(&img);
             // Kitty placements share an image ID per protocol. Keep the deck
             // thumbnail independent of the large artwork on the same frame.
-            self.deck_cover = Some(self.picker.new_resize_protocol(img.thumbnail(192, 192)));
-            self.cover = Some(self.picker.new_resize_protocol(img));
+            self.deck_cover = Some(self.picker.resizable(img.thumbnail(192, 192)));
+            self.cover = Some(self.picker.resizable(img));
         }
     }
 
@@ -443,6 +453,7 @@ impl Ui {
             self.hints(f, app, t);
         }
         if app.dialog.is_some() {
+            self.picker.before_overlay(f.buffer_mut());
             self.hits.clear();
             self.dialog(f, app, t);
         }
@@ -488,7 +499,8 @@ impl Ui {
             && let Some(state) = &mut self.cover
         {
             f.render_stateful_widget(
-                StatefulImage::new().resize(Resize::Scale(Some(FilterType::Triangle))),
+                StatefulImage::<StatefulProtocol>::new()
+                    .resize(Resize::Scale(Some(FilterType::Triangle))),
                 rect,
                 state,
             );

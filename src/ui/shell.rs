@@ -266,7 +266,8 @@ impl Ui {
             let size = (r.height - 1).min(4);
             let img = Rect::new(2, r.y + (r.height - size) / 2, size * 2, size);
             f.render_stateful_widget(
-                StatefulImage::new().resize(Resize::Scale(Some(FilterType::Triangle))),
+                StatefulImage::<StatefulProtocol>::new()
+                    .resize(Resize::Scale(Some(FilterType::Triangle))),
                 img,
                 image,
             );

@@ -14,13 +14,13 @@ pub(super) enum Source {
 }
 
 type Key = (Source, u16, u16);
-type Decoded = (Key, Option<Protocol>);
+type Decoded = (Key, Option<Asset<Protocol>>);
 
 pub(super) struct Gallery {
     tx: Sender<Decoded>,
     rx: Receiver<Decoded>,
     pending: HashSet<Key>,
-    cache: HashMap<Key, (u64, Option<Protocol>)>,
+    cache: HashMap<Key, (u64, Option<Asset<Protocol>>)>,
     clock: u64,
 }
 
@@ -41,16 +41,34 @@ impl Gallery {
     pub(super) fn loading(&self) -> bool {
         !self.pending.is_empty()
     }
-    pub(super) fn poll(&mut self) {
+    pub(super) fn poll(&mut self, picker: &Graphics) {
         self.clock += 1;
         for (key, protocol) in self.rx.try_iter() {
             self.pending.remove(&key);
             self.cache.insert(key, (self.clock, protocol));
         }
-        while self.cache.len() > 48 {
-            if let Some((key, _)) = self.cache.iter().min_by_key(|e| e.1.0) {
-                self.cache.remove(&key.clone());
-            }
+        // A cover at preview size can be many times larger than a thumbnail.
+        // Cap cached Kitty pixels as well as the number of entries, but never
+        // evict the visible page while it is being filled by worker threads.
+        let cell = picker.font_size();
+        let limit = if picker.protocol_type() == ratatui_image::picker::ProtocolType::Kitty {
+            (8 * 1024 * 1024) / (4 * u64::from(cell.width) * u64::from(cell.height)).max(1)
+        } else {
+            u64::MAX
+        };
+        let area = |key: &Key| u64::from(key.1) * u64::from(key.2);
+        let mut cells = self.cache.keys().map(area).sum::<u64>();
+        while self.cache.len() > 48 || cells > limit {
+            let Some((oldest, _)) = self
+                .cache
+                .iter()
+                .filter(|(_, (last, _))| self.clock.saturating_sub(*last) > 1)
+                .min_by_key(|(_, (last, _))| *last)
+            else {
+                break;
+            };
+            cells -= area(oldest);
+            self.cache.remove(&oldest.clone());
         }
     }
 
@@ -59,7 +77,7 @@ impl Gallery {
         f: &mut Frame,
         r: Rect,
         source: Source,
-        picker: &Picker,
+        picker: &Graphics,
         t: Theme,
     ) {
         let key = (source, r.width, r.height);
@@ -89,7 +107,7 @@ impl Gallery {
             };
             let image = cover.and_then(|cover| {
                 picker
-                    .new_protocol(
+                    .encode(
                         cover,
                         r.as_size(),
                         Resize::Scale(Some(FilterType::Triangle)),

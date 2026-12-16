@@ -166,7 +166,8 @@ impl Ui {
             if r.width > 0 && !hide_art(&self.picker, &app.dialog) {
                 if let Some(cover) = self.cover.as_mut() {
                     f.render_stateful_widget(
-                        StatefulImage::new().resize(Resize::Scale(Some(FilterType::Triangle))),
+                        StatefulImage::<StatefulProtocol>::new()
+                            .resize(Resize::Scale(Some(FilterType::Triangle))),
                         r,
                         cover,
                     );

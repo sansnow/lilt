@@ -12,6 +12,7 @@ fn popup(f: &mut Frame, w: u16, h: u16, label: &str, hint: &str, t: Theme) -> Re
     let w = w.min(bounds.width - 2);
     let h = h.min(bounds.height - 2);
     let r = Rect::new((bounds.width - w) / 2, (bounds.height - h) / 2, w, h);
+    graphics::anchor_after_popup(f.buffer_mut(), r);
     f.render_widget(Clear, r);
     tint(f, r, t.layer);
     panel(f, r, label, "", t);

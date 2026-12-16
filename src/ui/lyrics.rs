@@ -189,7 +189,8 @@ impl Ui {
                     && let Some(image) = &mut self.cover
                 {
                     f.render_stateful_widget(
-                        StatefulImage::new().resize(Resize::Scale(Some(FilterType::Triangle))),
+                        StatefulImage::<StatefulProtocol>::new()
+                            .resize(Resize::Scale(Some(FilterType::Triangle))),
                         cover,
                         image,
                     );

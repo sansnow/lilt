@@ -30,7 +30,7 @@ fn rgb(c: Color) -> [u8; 3] {
 }
 
 impl Request {
-    fn raster(&self, fonts: &mut FontSystem, picker: &Picker) -> Option<Protocol> {
+    fn raster(&self, fonts: &mut FontSystem, picker: &Graphics) -> Option<Asset<Protocol>> {
         let cell = picker.font_size();
         let width = u32::from(self.size.width) * u32::from(cell.width);
         let height = u32::from(self.size.height) * u32::from(cell.height);
@@ -94,7 +94,7 @@ impl Request {
             });
         }
         picker
-            .new_protocol(
+            .encode(
                 DynamicImage::ImageRgb8(pixels),
                 self.size,
                 Resize::Scale(None),
@@ -105,13 +105,13 @@ impl Request {
 
 pub(super) struct Lettering {
     tx: Sender<Request>,
-    rx: Receiver<(Request, Option<Protocol>)>,
+    rx: Receiver<(Request, Option<Asset<Protocol>>)>,
     pending: Vec<Request>,
-    cache: std::collections::VecDeque<(Request, Option<Protocol>)>,
+    cache: std::collections::VecDeque<(Request, Option<Asset<Protocol>>)>,
 }
 
 impl Lettering {
-    fn start(picker: Picker) -> Self {
+    fn start(picker: Graphics) -> Self {
         let (tx, input) = mpsc::channel::<Request>();
         let (output, rx) = mpsc::channel();
         thread::spawn(move || {
@@ -189,13 +189,13 @@ impl Ui {
 // A pixel-aligned transport strip on graphics-capable terminals.
 pub(super) struct PlayButton {
     key: (bool, Color, Color, Color, u16),
-    image: Protocol,
+    image: Asset<Protocol>,
 }
 
 impl PlayButton {
     pub(super) fn draw(
         stage: &mut Now,
-        picker: &Picker,
+        picker: &Graphics,
         f: &mut Frame,
         r: Rect,
         playing: bool,
@@ -232,7 +232,7 @@ impl PlayButton {
                 let distance = (1. - u.hypot(v)).min(icon);
                 image::Rgb(rgb(gradient(t.bg, t.accent, distance * radius + 0.5)))
             });
-            let Ok(image) = picker.new_protocol(
+            let Ok(image) = picker.encode(
                 DynamicImage::ImageRgb8(pixels),
                 r.as_size(),
                 Resize::Scale(None),
