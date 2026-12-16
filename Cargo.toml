@@ -1,6 +1,6 @@
 [package]
 name = "lilt"
-version = "0.8.0"
+version = "0.11.0"
 edition = "2024"
 rust-version = "1.89"
 description = "A terminal music player, library and YouTube downloader for Linux"
