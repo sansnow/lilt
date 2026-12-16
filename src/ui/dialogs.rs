@@ -55,6 +55,7 @@ pub(super) const HELP: &[(&str, &str)] = &[
     ("Ctrl+← →", "Previous / next"),
     ("Ctrl+L 9", "Lyrics / back"),
     ("Q 8", "Queue"),
+    ("Shift+O", "Mix upcoming tracks"),
     ("Ctrl+R o", "Random mix from history"),
     ("← →", "Move across grid"),
     ("[ ]", "Seek 5 seconds"),

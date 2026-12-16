@@ -1,10 +1,11 @@
-//! Local recommendations. Pick one musical context, then compare every
-//! candidate to the same anchor so a run of transitions cannot change genres.
+//! Queue recommendations. Compare local recordings to one starting track,
+//! or re-rank YouTube's related videos using the listener's local history.
 use crate::{
     app::App,
     browser::Tab,
     library::{Library, Repeat, Track, display_title},
     media,
+    online::{self, Results},
 };
 use anyhow::{Context, Result};
 use rand::seq::IteratorRandom;
@@ -92,7 +93,7 @@ impl Candidate {
     }
 }
 
-fn candidates(db: &Library, anchor: &Path) -> Vec<Candidate> {
+fn candidates(db: &Library, anchor: &Path, after: Option<usize>) -> Vec<Candidate> {
     let seed = &db.tracks[anchor];
     let peers: HashSet<_> = db
         .playlists
@@ -113,10 +114,22 @@ fn candidates(db: &Library, anchor: &Path) -> Vec<Candidate> {
         }
     }
     let seed_credit = db.credit(anchor);
+    let mut favorites = HashMap::<&str, f32>::new();
+    let mut played = HashSet::new();
+    if let Some(index) = after {
+        played.extend(&db.queue[..=index]);
+        for (i, path) in db.recent.iter().rev().take(24).enumerate() {
+            let credit = db.credit(path);
+            if credit.known_artist && path != anchor {
+                *favorites.entry(&credit.artist).or_default() += 1. / (1. + i as f32 * 0.18);
+            }
+        }
+    }
     let mut known = HashSet::new();
     let mut pool = vec![];
     for (path, track, credit) in db.indexed_tracks() {
         if path == anchor
+            || played.contains(path)
             || Some(path) == db.current_path()
             || (seed.seconds > 80. && (1.0..35.).contains(&track.seconds))
         {
@@ -130,7 +143,13 @@ fn candidates(db: &Library, anchor: &Path) -> Vec<Candidate> {
         let untagged = seed_credit.artist == "Unknown artist"
             && credit.artist == "Unknown artist"
             && anchor.parent() == path.parent();
-        if !(same_artist || same_album || genre || playlist || paired || untagged) {
+        let affinity = favorites
+            .get(credit.artist.as_str())
+            .copied()
+            .unwrap_or(0.)
+            .min(2.);
+        if !(same_artist || same_album || genre || playlist || paired || untagged || affinity > 0.)
+        {
             continue;
         }
         if (same_artist && credit.sort_title == seed_credit.sort_title)
@@ -142,6 +161,7 @@ fn candidates(db: &Library, anchor: &Path) -> Vec<Candidate> {
         c.strong = same_artist || same_album;
         c.score = 0.42 * f32::from(same_artist)
             + 0.32 * f32::from(same_album)
+            + 0.28 * affinity
             + 0.23 * f32::from(genre)
             + 0.19 * f32::from(playlist)
             + 0.27 * f32::from(paired)
@@ -161,8 +181,14 @@ enum Update {
     Ready(Vec<PathBuf>),
 }
 
+enum Task {
+    Local(Receiver<Update>),
+    Radio(Box<Results>),
+}
+
 pub struct Pending {
-    rx: Receiver<Update>,
+    task: Task,
+    after: Option<(usize, PathBuf)>,
     source: String,
     done: usize,
     total: usize,
@@ -237,7 +263,8 @@ impl Pending {
             let _ = tx.send(Update::Ready(queue));
         });
         Self {
-            rx,
+            task: Task::Local(rx),
+            after: None,
             source,
             done: 0,
             total,
@@ -291,7 +318,7 @@ impl App {
         let source = display_title(track).to_owned();
         self.mix = Some(Pending::start(
             Candidate::new(seed, track),
-            candidates(db, seed),
+            candidates(db, seed, None),
             source.clone(),
         ));
         self.message(format!(
@@ -300,13 +327,154 @@ impl App {
         Ok(())
     }
 
+    pub fn mix_next(&mut self) -> Result<()> {
+        if self.mix.take().is_some() {
+            self.message("Mix cancelled · Queue unchanged");
+            return Ok(());
+        }
+        let db = &self.db;
+        let index = db.current.context("Play a song first")?;
+        let path = &db.queue[index];
+        let track = db.track(path).context("Song unavailable")?;
+        let source = display_title(track).to_owned();
+        let mut job = if let Some(id) = online::video_id(path) {
+            Pending {
+                task: Task::Radio(Box::new(Results::radio(id))),
+                after: None,
+                source: source.clone(),
+                done: 0,
+                total: 0,
+            }
+        } else {
+            let pool = candidates(db, path, Some(index));
+            if pool.is_empty() {
+                self.message("No similar tracks · Queue unchanged");
+                return Ok(());
+            }
+            Pending::start(Candidate::new(path, track), pool, source.clone())
+        };
+        job.after = Some((index, path.clone()));
+        self.mix = Some(job);
+        self.message(format!("Mix after {source}  ·  O  Cancel"));
+        Ok(())
+    }
+
+    fn apply_mix(&mut self, mut paths: Vec<PathBuf>, job: Pending) -> Result<()> {
+        paths.retain(|p| {
+            self.db.streams.contains_key(p) || (self.db.tracks.contains_key(p) && p.is_file())
+        });
+        if let Some((i, anchor)) = &job.after {
+            if self.db.current != Some(*i) || self.db.current_path() != Some(anchor) {
+                return Ok(());
+            }
+            // Random may fall back to replaying the seed. A continuation may not.
+            paths.retain(|p| !self.db.queue[..=*i].contains(p));
+        }
+        if paths.is_empty() {
+            self.message("No similar tracks · Queue unchanged");
+            return Ok(());
+        }
+        let count = paths.len();
+        self.db.shuffle = false;
+        if self.db.repeat == Repeat::One {
+            self.db.repeat = Repeat::Off;
+        }
+        let unit = if count == 1 { "track" } else { "tracks" };
+        if let Some((index, _)) = job.after {
+            let tail = &self.db.queue[index + 1..];
+            if count > 1 && tail.first() == paths.first() {
+                paths.swap(0, 1);
+            }
+            self.db.queue.truncate(index + 1);
+            self.db.queue.extend(paths);
+            self.reset_order();
+            self.dirty = true;
+            if self.view.tab == Tab::Queue {
+                self.view.rebuild(&self.db);
+            }
+            self.message(format!("Up next  ·  {count} {unit}  ·  8 Queue"));
+        } else {
+            if self.view.tab == Tab::Queue {
+                self.view.switch(Tab::Queue, &self.db);
+            }
+            self.replace_queue(paths, 0)?;
+            self.message(format!(
+                "Random  ·  {count} {unit}  ·  Based on {}",
+                job.source
+            ));
+        }
+        Ok(())
+    }
+
+    fn radio_order(&self, items: &[online::Entry]) -> Vec<online::Entry> {
+        let mut seen: HashSet<_> = self
+            .db
+            .queue
+            .iter()
+            .take(self.db.current.unwrap_or_default() + 1)
+            .filter_map(|p| online::video_id(p))
+            .collect();
+        let history: Vec<_> = self
+            .db
+            .recent
+            .iter()
+            .rev()
+            .take(24)
+            .map(|path| (path, self.db.credit(path).artist.to_lowercase()))
+            .collect();
+        let mut ranked = vec![];
+        for (rank, item) in items.iter().enumerate() {
+            if item.playlist || !seen.insert(&item.id) || item.duration > 1200 {
+                continue;
+            }
+            let artist = item.artist.trim_end_matches(" - Topic").to_lowercase();
+            let repeats = history
+                .iter()
+                .take(6)
+                .any(|(path, _)| online::video_id(path) == Some(&item.id));
+            let familiar = history.iter().filter(|(_, a)| *a == artist).count().min(3);
+            let score = rank + usize::from(repeats) * 24 + 6 - 2 * familiar;
+            ranked.push((score, item));
+        }
+        ranked.sort_by_key(|(score, _)| *score);
+        ranked
+            .into_iter()
+            .take(QUEUE)
+            .map(|(_, e)| e.clone())
+            .collect()
+    }
+
     pub fn poll_mix(&mut self) -> Result<()> {
         let Some(job) = &mut self.mix else {
             return Ok(());
         };
+        let rx = match &mut job.task {
+            Task::Local(rx) => rx,
+            Task::Radio(results) => {
+                results.poll();
+                if results.loading() {
+                    return Ok(());
+                }
+                let entries = std::mem::take(&mut results.entries);
+                let error = results.error.take();
+                let job = self.mix.take().unwrap();
+                if entries.is_empty()
+                    && let Some(reason) = error
+                {
+                    self.message(format!("Queue unchanged · {reason}"));
+                    return Ok(());
+                }
+                let paths = self
+                    .radio_order(&entries)
+                    .iter()
+                    .map(|item| self.db.remember_stream(item))
+                    .collect::<Result<Vec<_>>>()?;
+                return self.apply_mix(paths, job);
+            }
+        };
         let before = job.done;
         loop {
-            match job.rx.try_recv() {
+            match rx.try_recv() {
                 Ok(Update::Analyzed(new)) => {
                     job.done += 1;
                     if let Some((path, sound)) = new
@@ -316,31 +484,22 @@ impl App {
                         self.dirty = true;
                     }
                 }
-                Ok(Update::Ready(mut paths)) => {
-                    let source = self.mix.take().unwrap().source;
-                    paths.retain(|p| self.db.tracks.contains_key(p) && p.is_file());
-                    if paths.is_empty() {
-                        self.message("Random · No playable matches");
-                        break;
-                    }
-                    let count = paths.len();
-                    self.db.shuffle = false;
-                    if self.db.repeat == Repeat::One {
-                        self.db.repeat = Repeat::Off;
-                    }
-                    if self.view.tab == Tab::Queue {
-                        self.view.switch(Tab::Queue, &self.db);
-                    }
-                    self.replace_queue(paths, 0)?;
-                    let unit = if count == 1 { "track" } else { "tracks" };
-                    self.message(format!("Random  ·  {count} {unit}  ·  Based on {source}"));
-                    break;
+                Ok(Update::Ready(paths)) => {
+                    let job = self.mix.take().unwrap();
+                    return self.apply_mix(paths, job);
                 }
                 Err(TryRecvError::Empty) => {
                     if job.done > before {
                         let message = format!(
-                            "Random  ·  Matching {} / {}  ·  o  Cancel",
-                            job.done, job.total
+                            "{}  ·  Matching {} / {}  ·  {}  Cancel",
+                            if job.after.is_some() {
+                                "Up next"
+                            } else {
+                                "Random"
+                            },
+                            job.done,
+                            job.total,
+                            if job.after.is_some() { "O" } else { "o" }
                         );
                         self.message(message);
                     }
@@ -362,6 +521,34 @@ mod tests {
     use super::*;
 
     #[test]
+    fn related_songs_prefer_familiar_artists_and_avoid_replays() {
+        let song = |id: &str, artist: &str| online::Entry {
+            id: id.into(),
+            title: format!("Song {id}"),
+            artist: artist.into(),
+            duration: 150,
+            playlist: false,
+            cover_video: None,
+        };
+        let seed = song("abcdefghijk", "First");
+        let familiar = song("abcdefghijl", "Moon - Topic");
+        let other = song("abcdefghijm", "River");
+        let heard = song("abcdefghijn", "Moon");
+        let mut db = Library::default();
+        let path = db.remember_stream(&seed).unwrap();
+        db.queue.push(path);
+        db.current = Some(0);
+        let path = db.remember_stream(&heard).unwrap();
+        db.recent.push(path);
+        let app = App::new(db).unwrap();
+        let ordered = app.radio_order(&[seed, heard, other.clone(), familiar, other]);
+        assert_eq!(ordered.len(), 3);
+        assert_eq!(ordered[0].artist, "Moon - Topic");
+        assert_eq!(ordered[1].artist, "River");
+        assert_eq!(ordered[2].id, "abcdefghijn");
+    }
+
+    #[test]
     fn random_and_artist_mixes_use_the_same_credit() {
         let mut db = Library::default();
         for (path, artist, title) in [
@@ -375,7 +562,7 @@ mod tests {
             t.album = "Greatest Hits".into();
             db.tracks.insert(path.into(), t);
         }
-        let pool = candidates(&db, Path::new("one"));
+        let pool = candidates(&db, Path::new("one"), None);
         assert_eq!(pool.len(), 1);
         assert_eq!(pool[0].path, Path::new("two"));
         assert!(pool[0].strong);
@@ -408,12 +595,11 @@ mod tests {
             vec![song("distant", 0.9), close],
             "Seed".into(),
         );
+        let Task::Local(rx) = pending.task else {
+            unreachable!()
+        };
         loop {
-            match pending
-                .rx
-                .recv_timeout(std::time::Duration::from_secs(2))
-                .unwrap()
-            {
+            match rx.recv_timeout(std::time::Duration::from_secs(2)).unwrap() {
                 Update::Ready(queue) => {
                     assert_eq!(queue, [path]);
                     break;

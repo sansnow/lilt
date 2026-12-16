@@ -210,6 +210,13 @@ impl Results {
     pub fn selected(&self) -> Option<&Entry> {
         self.entries.get(self.cursor)
     }
+    pub(crate) fn radio(id: &str) -> Self {
+        debug_assert!(valid_id(id) && id.len() == 11);
+        Self::start(
+            &format!("https://www.youtube.com/watch?v={id}&list=RD{id}"),
+            Some(36),
+        )
+    }
 
     pub(crate) fn poll(&mut self) {
         let Some(proc) = self.process.as_mut() else {

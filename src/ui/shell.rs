@@ -546,6 +546,9 @@ impl Ui {
                     Char(' '),
                 ));
             }
+            if tab == Tab::Queue && app.db.current.is_some() {
+                hints.push(("O", "Mix next", Char('O')));
+            }
             if folder {
                 hints.push(("N", "New playlist", Char('N')));
             } else if app.view.automatic() {

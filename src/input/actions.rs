@@ -14,6 +14,7 @@ const fn action(name: &'static str, label: &'static str, key: &'static str) -> A
 pub(super) const ACTIONS: &[Action] = &[
     action("find", "Search all tracks", "F"),
     action("add", "Add music", "a"),
+    action("mixnext", "Mix upcoming songs after this track", "O"),
     action("random", "Start a random mix", "o"),
     action("now", "Now playing", "f"),
     action("queue", "Play queue", "8"),

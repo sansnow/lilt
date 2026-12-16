@@ -41,11 +41,15 @@ A mix appears when at least two distinct tracks match. Lilt sorts albums by disc
 
 Lilt groups variations in capitalization, common channel suffixes and guest credits. It keeps recording details such as live versions and remixes. Search still finds the original tags and filenames, and **i** shows the file details. Grouping leaves the music files and saved playlists untouched.
 
-## Random
+## Mixing the queue
+
+Press **Shift+O** or use `:mixnext` while listening. Lilt keeps the current song, playback position and everything before it in **8** Queue. It replaces the upcoming tracks with up to 20 matches. Press **Shift+O** again during matching to cancel. Skipping or editing the queue cancels the pending mix too. If there are no matches, the queue stays as it was.
+
+For local songs Lilt considers the current recording, your recent artists and the audio similarities described below. For a stream it asks YouTube for related tracks using the current video ID and ranks them on your machine. Familiar artists get a boost and recent repeats move down the list. Your listening history stays local. A successful mix turns off shuffle and repeat-one.
 
 Press **o**, click **Random** on Home, or use `:random`. Lilt builds a queue of up to 20 local songs and starts playing. Press **o** again while matching to cancel, or open **8** to see the queue. Starting a mix replaces the current queue and switches off shuffle and repeat-one so the chosen order plays through. Saved playlists stay intact.
 
-Lilt starts from the playing song after eight seconds, or from your most recent longer listen. With no history it uses the current track, a liked song or a song from your library. It looks for a shared artist, album, genre or playlist and favors liked tracks. It skips generic genre tags like “Music” and gives recently played songs lower priority.
+For **o**, Lilt starts from the playing local song after eight seconds, or from your most recent longer listen. With no history it uses the current track, a liked song or a song from your library. It looks for a shared artist, album, genre or playlist and favors liked tracks. It skips generic genre tags like “Music” and gives recently played songs lower priority.
 
 Lilt uses FFmpeg locally to compare short excerpts for bass, brightness, energy, dynamics and rhythm. It checks each candidate against the starting song and orders matches for smoother transitions. A sparse library can produce a short queue or just the starting song. The last 80 listens and a small set of measurements per analyzed track stay in the local library. No recordings or listening history are sent to a recommendation service.
 
@@ -170,6 +174,7 @@ Search terms and URLs are sent to YouTube via yt-dlp. Lilt ignores external yt-d
 | **f**, **F11**, **:now** | Open Now Playing |
 | **C**, **:discord** | Toggle Discord sharing, check status |
 | **o**, **Ctrl+R**, **:random** | Start a personalized mix or cancel matching |
+| **Shift+O**, **:mixnext** | Keep this song and mix what plays next |
 | **Enter**, **A** | Open a group or play a song. A plays a whole group |
 | **Esc**, **Backspace** | Clear the filter or leave a group |
 | **Space**, **X** | Play or pause, stop |

@@ -855,6 +855,13 @@ impl App {
         if !ctrl && key.code == Char('C') {
             return self.discord_command("toggle");
         }
+        if !ctrl
+            && (key.code == Char('O')
+                || (key.code == Char('o') && key.modifiers.contains(KeyModifiers::SHIFT)))
+        {
+            self.pending_g = false;
+            return self.mix_next();
+        }
         if !ctrl && key.code == Char('o') {
             self.pending_g = false;
             return self.random_mix();

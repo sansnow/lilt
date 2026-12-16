@@ -1243,8 +1243,8 @@ fn stream_meter_tracks_playback_time_and_ignores_mute() {
 }
 
 #[test]
-#[ignore = "Live YouTube search, audio streaming via yt-dlp"]
-fn youtube_search_and_stream() {
+#[ignore = "Live YouTube search, audio streaming and related tracks via yt-dlp"]
+fn youtube_search_stream_and_continue() {
     let mut app = App::new(Library::default()).unwrap();
     app.view.switch(Tab::YouTube, &app.db);
     app.search
@@ -1282,6 +1282,13 @@ fn youtube_search_and_stream() {
     );
     let track = app.db.current_path().unwrap().clone();
     assert!(crate::online::video_id(&track).is_some());
+    key(&mut app, Char('O'));
+    while app.mix.is_some() && Instant::now() < end {
+        app.poll().unwrap();
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(app.db.current_path(), Some(&track));
+    assert!(app.db.queue.len() > 1, "{:?}", app.notice);
     assert!(app.db.jobs.is_empty() && app.db.tracks.is_empty());
     assert!(app.player.active);
     assert!(
@@ -1298,6 +1305,55 @@ fn youtube_search_and_stream() {
         thread::sleep(Duration::from_millis(20));
     }
     panic!("Missing audio after seek at {}", app.db.position);
+}
+
+#[test]
+fn mix_next_keeps_the_prefix_and_transport_and_respects_cancellation() {
+    let (temp, db) = library();
+    let mut app = App::new(db).unwrap();
+    assert!(app.key(KeyEvent::from(Char('O'))).is_err());
+    let album = temp.path().join("An Album");
+    let older = album.join("Red - Sunset.WAV");
+    let seed = album.join("Blue - Dawn.wav");
+    let matched = album.join("Blue - Skylight.wav");
+    let original = vec![older.clone(), seed.clone(), older.clone()];
+    app.replace_queue(original.clone(), 1).unwrap();
+    app.play_pause().unwrap();
+    app.seek(0.65).unwrap();
+    app.listened = 0.6;
+    app.db.shuffle = true;
+    app.db.repeat = Repeat::One;
+    type_keys(&mut app, "8OO");
+    assert!(app.mix.is_none());
+    assert_eq!(app.db.queue, original);
+    type_keys(&mut app, "f");
+    app.key(KeyEvent::new(Char('o'), KeyModifiers::SHIFT))
+        .unwrap();
+    assert!(app.mix.is_some());
+    let end = Instant::now() + Duration::from_secs(6);
+    while app.mix.is_some() {
+        assert!(Instant::now() < end);
+        app.poll_mix().unwrap();
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(app.db.queue, [older, seed.clone(), matched.clone()]);
+    assert_eq!(app.db.current, Some(1));
+    assert_eq!(app.db.current_path(), Some(&seed));
+    assert_eq!(app.db.position, 0.65);
+    assert_eq!(app.listened, 0.6);
+    assert!(app.player.active && app.player.paused && !app.db.shuffle);
+    assert_eq!(app.db.repeat, Repeat::Off);
+    assert_eq!(app.view.all(), app.db.queue);
+    key(&mut app, Char('O'));
+    assert!(app.mix.is_some());
+    app.next(false).unwrap();
+    assert!(app.mix.is_none());
+    assert_eq!(app.db.current_path(), Some(&matched));
+    // All songs now belong to the prefix. Don't replay the seed.
+    let queue = app.db.queue.clone();
+    key(&mut app, Char('O'));
+    assert!(app.mix.is_none());
+    assert_eq!(app.db.queue, queue);
 }
 
 #[test]
