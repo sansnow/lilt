@@ -111,7 +111,7 @@ impl Completion {
         candidate.name.strip_prefix(&text[self.start..])
     }
     pub fn update(&mut self, text: &str) {
-        self.start = text.rfind('/').map_or(0, |i| i + 1);
+        self.start = text.rfind(std::path::is_separator).map_or(0, |i| i + 1);
         let dir = if self.start == 0 {
             PathBuf::from(".")
         } else {
@@ -184,8 +184,8 @@ impl Completion {
             }
             Tab | Right => self.accept(text, self.cursor),
             Char('w') if ctrl => {
-                let rest = text.trim_end_matches('/');
-                text.truncate(rest.rfind('/').map_or(0, |pos| pos + 1));
+                let rest = text.trim_end_matches(std::path::is_separator);
+                text.truncate(rest.rfind(std::path::is_separator).map_or(0, |pos| pos + 1));
                 self.update(text);
             }
             Enter

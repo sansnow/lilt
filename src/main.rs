@@ -9,8 +9,11 @@ mod media;
 mod mix;
 mod online;
 mod player;
+mod runtime;
 mod settings;
 mod ui;
+#[cfg(windows)]
+mod windows;
 
 use std::{
     env,
@@ -44,6 +47,7 @@ const HELP: &str = "Lilt  ·  Terminal music player
   lilt <paths...>           Add and play a file, directory or M3U
   lilt --add <paths...>     Import without opening the player
   lilt --help               Show this guide
+  lilt --doctor             Check playback and optional tools
   lilt --version            Show version
 
 Press H for Home, 1 for Tracks, a to add, / to search, Enter to play, V for the grid and T for thumbnails.
@@ -58,7 +62,7 @@ Move the mouse through a visualizer to scatter its dots. Click to cycle modes in
 Press d in Now Playing or Lyrics (9 or Ctrl+L) to fetch lyrics.
 Press y to search YouTube, Y to find the playing song, D for downloads or ? for help.
 On YouTube, Enter streams a song, e queues it, E plays it next and d downloads it.
-Playback requires mpv. YouTube features use yt-dlp, FFmpeg and Node.js.";
+Playback requires mpv. YouTube features use yt-dlp, FFmpeg and Deno or Node.js.";
 
 enum Command {
     Open,
@@ -219,6 +223,7 @@ fn main() -> Result<()> {
             println!("{HELP}");
             return Ok(());
         }
+        Some("--doctor") => return runtime::doctor(),
         Some("--version" | "-V") => {
             println!("lilt {}", env!("CARGO_PKG_VERSION"));
             return Ok(());

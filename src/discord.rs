@@ -3,10 +3,17 @@
 use crate::app::App;
 use anyhow::{Result, bail};
 use serde_json::{Value, json};
+#[cfg(unix)]
 use std::{
     env,
-    io::{self, Read, Write},
     os::unix::{fs::MetadataExt, net::UnixStream},
+};
+#[cfg(unix)]
+type Socket = UnixStream;
+#[cfg(windows)]
+type Socket = std::fs::File;
+use std::{
+    io::{self, Read, Write},
     path::PathBuf,
     sync::mpsc::{self, Receiver, RecvTimeoutError, Sender},
     thread,
@@ -115,6 +122,14 @@ impl Listening {
     }
 }
 
+#[cfg(windows)]
+fn endpoints() -> Vec<PathBuf> {
+    (0..10)
+        .map(|n| PathBuf::from(format!(r"\\.\pipe\discord-ipc-{n}")))
+        .collect()
+}
+
+#[cfg(unix)]
 fn endpoints() -> Vec<PathBuf> {
     let mut roots = vec![];
     if let Some(runtime) = env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from) {
@@ -143,47 +158,59 @@ fn endpoints() -> Vec<PathBuf> {
 }
 
 struct Session {
-    socket: UnixStream,
+    socket: Socket,
     bytes: Vec<u8>,
     ready: bool,
     nonce: u64,
     waiting: Option<Instant>,
 }
 
+#[cfg(unix)]
+fn connect_socket(path: &std::path::Path) -> io::Result<Socket> {
+    use rustix::net::{self, AddressFamily, SocketAddrUnix, SocketType};
+    // Only trust our own sockets, even in shared /tmp.
+    if path.metadata()?.uid() != rustix::process::getuid().as_raw() {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    let address = SocketAddrUnix::new(path)?;
+    // A full accept queue must not delay shutdown. Darwin sets both flags
+    // after creating the socket instead of passing them to socket(2).
+    #[cfg(target_vendor = "apple")]
+    let socket = {
+        let fd = net::socket(AddressFamily::UNIX, SocketType::STREAM, None)?;
+        rustix::io::fcntl_setfd(&fd, rustix::io::FdFlags::CLOEXEC)?;
+        let socket = UnixStream::from(fd);
+        socket.set_nonblocking(true)?;
+        socket
+    };
+    #[cfg(not(target_vendor = "apple"))]
+    let socket = UnixStream::from(net::socket_with(
+        AddressFamily::UNIX,
+        SocketType::STREAM,
+        net::SocketFlags::CLOEXEC | net::SocketFlags::NONBLOCK,
+        None,
+    )?);
+    net::connect(&socket, &address)?;
+    Ok(socket)
+}
+
 impl Session {
     fn connect(paths: &[PathBuf], client: &str) -> io::Result<Self> {
-        use rustix::net::{self, AddressFamily, SocketAddrUnix, SocketFlags, SocketType};
-        for path in paths {
-            // Skip sockets belonging to other users on machines with shared /tmp.
-            if !path
-                .metadata()
-                .is_ok_and(|m| m.uid() == rustix::process::getuid().as_raw())
-            {
-                continue;
-            }
-            // A stalled client with a full accept queue must not delay shutdown.
-            let Ok(address) = SocketAddrUnix::new(path) else {
-                continue;
-            };
-            let fd = net::socket_with(
-                AddressFamily::UNIX,
-                SocketType::STREAM,
-                SocketFlags::CLOEXEC | SocketFlags::NONBLOCK,
-                None,
-            )?;
-            if net::connect(&fd, &address).is_ok() {
-                let mut s = Self {
-                    socket: UnixStream::from(fd),
-                    bytes: Vec::new(),
-                    ready: false,
-                    nonce: 0,
-                    waiting: Some(Instant::now()),
-                };
-                s.write(0, &serde_json::to_vec(&json!({"v":1,"client_id":client}))?)?;
-                return Ok(s);
-            }
-        }
-        Err(io::ErrorKind::NotConnected.into())
+        #[cfg(windows)]
+        use crate::windows::open_pipe as connect_socket;
+        let socket = paths
+            .iter()
+            .find_map(|path| connect_socket(path).ok())
+            .ok_or(io::ErrorKind::NotConnected)?;
+        let mut session = Self {
+            socket,
+            bytes: Vec::new(),
+            ready: false,
+            nonce: 0,
+            waiting: Some(Instant::now()),
+        };
+        session.write(0, &serde_json::to_vec(&json!({"v":1,"client_id":client}))?)?;
+        Ok(session)
     }
 
     fn write(&mut self, op: u32, payload: &[u8]) -> io::Result<()> {
@@ -210,6 +237,10 @@ impl Session {
         }
         let mut buf = [0u8; 8192];
         for _ in 0..16 {
+            #[cfg(windows)]
+            if !crate::windows::readable(&self.socket)? {
+                break;
+            }
             match self.socket.read(&mut buf) {
                 Ok(0) => return Err(io::ErrorKind::UnexpectedEof.into()),
                 Ok(n) => self.bytes.extend_from_slice(&buf[..n]),
@@ -415,7 +446,7 @@ impl App {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use std::os::unix::net::UnixListener;

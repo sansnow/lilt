@@ -2,7 +2,7 @@ use std::{
     fs,
     io::{Cursor, Read},
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::Stdio,
     sync::mpsc::{self, Receiver, Sender},
     thread,
     time::{Duration, Instant},
@@ -410,7 +410,7 @@ fn analyze(path: &Path, start: f64, tx: &Sender<Update>) {
 }
 
 pub fn analyze_clip(path: &Path, start: f64, length: f64, mut emit: impl FnMut(Analysis) -> bool) {
-    let Ok(mut child) = Command::new("ffmpeg")
+    let Ok(mut child) = crate::runtime::tool("ffmpeg")
         .args([
             "-nostdin",
             "-v",

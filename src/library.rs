@@ -187,12 +187,14 @@ pub fn music_dir() -> Option<PathBuf> {
 
 pub fn expand(s: &str) -> PathBuf {
     let s = s.trim().trim_matches(['"', '\'']);
-    if (s == "~" || s.starts_with("~/"))
+    if (s == "~"
+        || s.strip_prefix('~')
+            .is_some_and(|tail| tail.starts_with(std::path::is_separator)))
         && let Some(dirs) = BaseDirs::new()
     {
         return dirs
             .home_dir()
-            .join(s.trim_start_matches('~').trim_start_matches('/'));
+            .join(s[1..].trim_start_matches(std::path::is_separator));
     }
     PathBuf::from(s)
 }

@@ -33,9 +33,19 @@ impl Desktop {
                 return None;
             }
         }
+        #[cfg(windows)]
+        // SAFETY: no arguments, and souvlaki only borrows the console HWND.
+        let hwnd = unsafe { windows_sys::Win32::System::Console::GetConsoleWindow() };
+        #[cfg(windows)]
+        if hwnd.is_null() {
+            return None;
+        }
         let mut controls = MediaControls::new(PlatformConfig {
             dbus_name: "lilt",
             display_name: "Lilt",
+            #[cfg(windows)]
+            hwnd: Some(hwnd),
+            #[cfg(unix)]
             hwnd: None,
         })
         .ok()?;

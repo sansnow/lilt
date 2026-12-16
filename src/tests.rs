@@ -566,8 +566,8 @@ fn config_accepts_custom_palettes_and_validates_download_options() {
         midnight.accent,
         ratatui::style::Color::Rgb(0x84, 0xc7, 0xf4)
     );
-    let settings = Settings::parse("download_dir = '/tmp/songs'\nparallel_downloads = 4\n[[themes]]\nname='Custom'\nbase='Nord'\naccent='#aabbcc'").unwrap();
-    assert_eq!(settings.folder, Path::new("/tmp/songs"));
+    let settings = Settings::parse("download_dir = '~/songs'\nparallel_downloads = 4\n[[themes]]\nname='Custom'\nbase='Nord'\naccent='#aabbcc'").unwrap();
+    assert_eq!(settings.folder, crate::library::expand("~/songs"));
     assert_eq!(settings.parallel, 4);
     assert_eq!(
         settings.themes.last().unwrap().1.bg,

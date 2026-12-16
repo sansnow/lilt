@@ -1,5 +1,6 @@
 //! Read only the default sink's monitor. Never fall back to a microphone.
 use super::signal::{Analysis, Analyzer, RATE, Samples};
+#[cfg(unix)]
 use rustix::fs::{OFlags, fcntl_setfl};
 use std::{
     io::{self, Read},
@@ -45,6 +46,7 @@ impl Monitor {
             filled: 0,
             latest: None,
         };
+        #[cfg(unix)]
         fcntl_setfl(monitor.child.stdout.as_ref().unwrap(), OFlags::NONBLOCK)?;
         Ok(monitor)
     }
@@ -53,6 +55,10 @@ impl Monitor {
         let stream = self.child.stdout.as_mut().unwrap();
         // Drain the pipe each refresh and keep only the newest measurement.
         for _ in 0..32 {
+            #[cfg(windows)]
+            if !crate::windows::readable(stream)? {
+                break;
+            }
             match stream.read(&mut self.bytes[self.filled..]) {
                 Ok(0) => return Err(io::ErrorKind::UnexpectedEof.into()),
                 Ok(n) => self.filled += n,

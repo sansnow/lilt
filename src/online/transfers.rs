@@ -6,6 +6,7 @@ use super::{
 use crate::library::{self, Library};
 use anyhow::{Context, Result, bail};
 use lofty::{mpeg::MpegFile, prelude::*};
+#[cfg(unix)]
 use rustix::fs::{CWD, RenameFlags, renameat_with};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -215,6 +216,8 @@ fn attach(db: &mut Library, index: usize, path: PathBuf) {
 
 fn target(job: &Job, folder: &Path) -> PathBuf {
     let name = crate::library::clean(&job.entry.title).replace(['/', '\\'], "-");
+    #[cfg(windows)]
+    let name = name.replace(['<', '>', ':', '"', '|', '?', '*'], "-");
     let mut trimmed = String::new();
     for ch in name.trim_start_matches('.').chars() {
         if trimmed.len() + ch.len_utf8() > 170 {
@@ -223,6 +226,31 @@ fn target(job: &Job, folder: &Path) -> PathBuf {
         trimmed.push(ch);
     }
     folder.join(format!("{} [{}].mp3", trimmed.trim(), job.entry.id))
+}
+
+#[cfg(unix)]
+fn publish_audio(src: &Path, dest: &Path) -> std::io::Result<()> {
+    Ok(renameat_with(CWD, src, CWD, dest, RenameFlags::NOREPLACE)?)
+}
+
+#[cfg(windows)]
+fn publish_audio(src: &Path, dest: &Path) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    let wide = |path: &Path| {
+        path.as_os_str()
+            .encode_wide()
+            .chain([0])
+            .collect::<Vec<_>>()
+    };
+    let (src, dest) = (wide(src), wide(dest));
+    // SAFETY: both paths are live NUL-terminated buffers. MoveFileW refuses
+    // to replace the destination, including when another writer wins a race.
+    if unsafe { windows_sys::Win32::Storage::FileSystem::MoveFileW(src.as_ptr(), dest.as_ptr()) }
+        == 0
+    {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
 }
 
 fn download(job: &Job, work: &Path) -> Result<Process> {
@@ -531,7 +559,7 @@ impl Transfers {
                     let src = work.join("source.mp3");
                     finish_tags(&db.jobs[i], &src)?;
                     // Publish only completed, validated audio. Never replace an existing file.
-                    renameat_with(CWD, &src, CWD, &dest, RenameFlags::NOREPLACE)
+                    publish_audio(&src, &dest)
                         .context("Cannot publish audio in the music folder")?;
                     db.install(&dest)?;
                     let _ = fs::remove_dir(work);
@@ -583,6 +611,20 @@ mod tests {
             playlist: id.starts_with("PL"),
             cover_video: None,
         }
+    }
+
+    #[test]
+    fn publishing_does_not_overwrite_an_existing_song() {
+        let dir = tempfile::tempdir().unwrap();
+        let (src, dest) = (dir.path().join("new.mp3"), dir.path().join("song.mp3"));
+        fs::write(&src, b"new").unwrap();
+        fs::write(&dest, b"old").unwrap();
+        assert!(publish_audio(&src, &dest).is_err());
+        assert_eq!(fs::read(&dest).unwrap(), b"old");
+        fs::remove_file(&dest).unwrap();
+        publish_audio(&src, &dest).unwrap();
+        assert_eq!(fs::read(&dest).unwrap(), b"new");
+        assert!(!src.exists());
     }
 
     #[test]

@@ -1,16 +1,22 @@
 mod meter;
 use std::{
     io::{BufRead, BufReader, Write},
-    net::Shutdown,
-    os::{fd::OwnedFd, unix::net::UnixStream},
     path::Path,
-    process::{Child, Command, Stdio},
+    process::{Child, Stdio},
     sync::mpsc::{self, Receiver},
     thread,
 };
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
+#[cfg(windows)]
+use std::fs::File as Socket;
+use std::time::{Duration, Instant};
+#[cfg(unix)]
+use std::{
+    net::Shutdown,
+    os::{fd::OwnedFd, unix::net::UnixStream as Socket},
+};
 
 #[derive(Debug)]
 pub enum Event {
@@ -24,7 +30,10 @@ pub enum Event {
 pub struct Player {
     child: Child,
     meter: meter::Meter,
-    socket: UnixStream,
+    socket: Socket,
+    #[cfg(windows)]
+    job: Option<std::os::windows::io::OwnedHandle>,
+    legacy_load: bool,
     messages: Receiver<Value>,
     generation: u64,
     loading: bool,
@@ -35,18 +44,56 @@ pub struct Player {
     pub muted: bool,
 }
 
+#[cfg(windows)]
+fn connect_mpv(child: &mut Child, path: &Path) -> Result<Socket> {
+    let start = Instant::now();
+    loop {
+        if let Some(status) = child.try_wait()? {
+            bail!("mpv exited during startup ({status})");
+        }
+        match crate::windows::open_pipe(path) {
+            Ok(pipe) => return Ok(pipe),
+            Err(e) if start.elapsed() > Duration::from_secs(8) => {
+                return Err(e).context("Could not connect to mpv");
+            }
+            Err(_) => thread::sleep(Duration::from_millis(20)),
+        }
+    }
+}
+
+fn legacy_loadfile(version: &str) -> bool {
+    version.split_whitespace().any(|part| {
+        part.trim_start_matches('v')
+            .strip_prefix("0.")
+            .and_then(|s| s.split('.').next()?.parse::<u32>().ok())
+            .is_some_and(|minor| minor < 38)
+    })
+}
+
 impl Player {
     pub fn new(volume: u8) -> Result<Self> {
-        // A private duplex pipe on stdin. mpv will exit even if our process is killed.
-        let (socket, child_fd) = UnixStream::pair()?;
-        let mut cmd = Command::new("mpv");
+        let mut cmd = crate::runtime::tool("mpv");
+        #[cfg(unix)]
+        let socket = {
+            // A private duplex pipe on stdin. mpv exits on disconnect.
+            let (socket, child_fd) = Socket::pair()?;
+            cmd.arg("--input-ipc-client=fd://0")
+                .stdin(OwnedFd::from(child_fd));
+            socket
+        };
+        #[cfg(windows)]
+        let path = {
+            let path = format!(r"\\.\pipe\lilt-{:032x}", rand::random::<u128>());
+            cmd.arg(format!("--input-ipc-server={path}"))
+                .stdin(Stdio::null());
+            path
+        };
         cmd.args([
             "--no-config",
             "--idle=yes",
             "--no-video",
             "--no-terminal",
             "--audio-display=no",
-            "--input-ipc-client=fd://0",
             "--no-ytdl",
             "--load-scripts=no",
             "--replaygain=track",
@@ -59,12 +106,17 @@ impl Player {
             cmd.arg(format!("--ao={ao}"));
         }
         let mut child = cmd
-            .stdin(OwnedFd::from(child_fd))
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()
             .context("Unable to start mpv. Install mpv to play music")?;
+        #[cfg(windows)]
+        let job = Some(crate::windows::child_job(&mut child)?);
+        #[cfg(windows)]
+        let socket = connect_mpv(&mut child, Path::new(&path))?;
         let read = socket.try_clone()?;
+        #[cfg(windows)]
+        let read = crate::windows::Reader(read);
         let (tx, messages) = mpsc::channel();
         thread::spawn(move || {
             for line in BufReader::new(read).lines().map_while(Result::ok) {
@@ -80,6 +132,9 @@ impl Player {
             meter: meter::Meter::new(child.stdout.take().unwrap()),
             child,
             socket,
+            #[cfg(windows)]
+            job,
+            legacy_load: false,
             messages,
             generation: 0,
             loading: false,
@@ -89,6 +144,26 @@ impl Player {
             paused: false,
             muted: false,
         };
+        // mpv 0.38 added an insertion index before loadfile options. Older
+        // releases are still shipped by some long-term-support distributions.
+        player.send(json!(["get_property", "mpv-version"]))?;
+        let deadline = Instant::now() + Duration::from_secs(6);
+        loop {
+            let message = player
+                .messages
+                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                .context("No response from mpv during startup")?;
+            if message.is_null() {
+                bail!("mpv closed during startup. Check your mpv installation");
+            }
+            if let Some(version) = message["data"].as_str() {
+                player.legacy_load = legacy_loadfile(version);
+                break;
+            }
+            if message.get("error").is_some() {
+                break;
+            }
+        }
         player.send(json!(["observe_property", 1, "time-pos"]))?;
         player.send(json!(["observe_property", 2, "duration"]))?;
         Ok(player)
@@ -120,8 +195,13 @@ impl Player {
             options["network-timeout"] = json!("14");
         }
         self.generation += 1;
+        let command = if self.legacy_load {
+            json!(["loadfile", path, "replace", options])
+        } else {
+            json!(["loadfile", path, "replace", -1, options])
+        };
         let message = json!({
-            "command": ["loadfile",path,"replace",-1,options],
+            "command": command,
             "request_id": self.generation
         });
         self.set_pause(paused)?;
@@ -225,7 +305,18 @@ impl Player {
 impl Drop for Player {
     fn drop(&mut self) {
         let _ = self.send(json!(["quit"]));
+        #[cfg(unix)]
         let _ = self.socket.shutdown(Shutdown::Both);
+        #[cfg(windows)]
+        drop(self.job.take());
         let _ = self.child.wait();
     }
+}
+
+#[test]
+fn loadfile_syntax_matches_mpv_version() {
+    assert!(legacy_loadfile("mpv 0.35.1"));
+    assert!(!legacy_loadfile("mpv v0.38.0"));
+    assert!(!legacy_loadfile("mpv v0.41.0-123-gabc"));
+    assert!(!legacy_loadfile("mpv UNKNOWN"));
 }

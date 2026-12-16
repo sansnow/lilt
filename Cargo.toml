@@ -1,14 +1,12 @@
 [package]
 name = "lilt"
-version = "0.11.1"
+version = "0.12.0"
 edition = "2024"
 rust-version = "1.89"
-description = "A terminal music player, library and YouTube downloader for Linux"
+description = "A terminal music player, library and YouTube downloader for Linux, macOS and Windows"
 
 [dependencies]
 cosmic-text = "0.14.2"
-libc = "0.2"
-rustix = { version = "1", features = ["fs", "net", "process"] }
 url = "2"
 toml = "1"
 anyhow = "1"
@@ -30,6 +28,17 @@ unicode-width = "0.2"
 unicode-segmentation = "1.12"
 unicode-normalization = "0.1"
 walkdir = "2"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+rustix = { version = "1", features = ["fs", "net", "process"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem",
+    "Win32_System_Console", "Win32_System_JobObjects", "Win32_System_Pipes",
+    "Win32_System_Threading",
+] }
 
 [profile.release]
 strip = true

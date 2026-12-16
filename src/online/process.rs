@@ -1,9 +1,10 @@
 //! Nonblocking yt-dlp IPC. Each call owns its own process group, including FFmpeg.
 use crate::library::clean;
 use anyhow::{Context, Result};
+#[cfg(unix)]
+use std::os::unix::process::CommandExt;
 use std::{
     io::{BufRead, BufReader, Read},
-    os::unix::process::CommandExt,
     process::{Child, Command, Stdio},
     sync::mpsc::{self, Receiver, SyncSender, TryRecvError},
     thread,
@@ -11,7 +12,7 @@ use std::{
 };
 
 pub fn command() -> Command {
-    let mut c = Command::new("yt-dlp");
+    let mut c = crate::runtime::tool("yt-dlp");
     c.args([
         "--ignore-config",
         "--no-color",
@@ -31,6 +32,8 @@ pub fn command() -> Command {
 
 pub struct Process {
     child: Child,
+    #[cfg(windows)]
+    job: Option<std::os::windows::io::OwnedHandle>,
     lines: Receiver<(bool, String)>,
     last: Instant,
     error: Option<String>,
@@ -49,18 +52,23 @@ fn reader(pipe: impl Read + Send + 'static, err: bool, tx: SyncSender<(bool, Str
 
 impl Process {
     pub fn spawn(cmd: &mut Command) -> Result<Self> {
+        #[cfg(unix)]
+        cmd.process_group(0);
         let mut child = cmd
-            .process_group(0)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
             .context("Cannot start yt-dlp. Install yt-dlp and FFmpeg")?;
+        #[cfg(windows)]
+        let job = Some(crate::windows::child_job(&mut child)?);
         let (tx, lines) = mpsc::sync_channel(256);
         reader(child.stdout.take().unwrap(), false, tx.clone());
         reader(child.stderr.take().unwrap(), true, tx);
         Ok(Self {
             child,
+            #[cfg(windows)]
+            job,
             lines,
             last: Instant::now(),
             error: None,
@@ -118,9 +126,12 @@ impl Drop for Process {
     fn drop(&mut self) {
         if !self.finished {
             // The child is unreaped and was spawned as its own group leader.
+            #[cfg(unix)]
             unsafe {
                 libc::kill(-(self.child.id() as i32), libc::SIGKILL);
             }
+            #[cfg(windows)]
+            drop(self.job.take());
             let _ = self.child.wait();
         }
     }
