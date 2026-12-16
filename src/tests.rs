@@ -1131,6 +1131,55 @@ fn switching_local_tabs_keeps_the_filtered_item_after_library_changes() {
 }
 
 #[test]
+fn fullscreen_captions_seek_or_scroll_without_changing_the_queue() {
+    use crossterm::event::{MouseEvent, MouseEventKind};
+    let (_dir, db) = library();
+    let mut app = App::new(db).unwrap();
+    key(&mut app, Enter);
+    let queue = app.db.queue.clone();
+    type_keys(&mut app, "fc");
+    assert!(app.fullscreen && app.captions && app.dialog.is_none());
+    assert!(app.download_lyrics_as("Missing separator").is_err());
+    assert!(app.lookup.is_none());
+    app.media.lyrics = Lyrics::parse("[00:00]One\n[00:01]Two\n[00:02]Three");
+    let mut term = Terminal::new(TestBackend::new(100, 32)).unwrap();
+    let mut ui = Ui::new(Picker::halfblocks());
+    term.draw(|f| ui.draw(f, &mut app)).unwrap();
+    let volume = app.db.volume;
+    ui.mouse(
+        &mut app,
+        MouseEvent {
+            kind: MouseEventKind::ScrollDown,
+            column: 10,
+            row: 12,
+            modifiers: KeyModifiers::NONE,
+        },
+    )
+    .unwrap();
+    assert_eq!(app.db.position, 1.);
+    assert_eq!(app.db.volume, volume);
+    key(&mut app, KeyCode::PageUp);
+    assert_eq!(app.db.position, 0.);
+    app.media.lyrics = Lyrics::parse("One\nTwo\nThree");
+    key(&mut app, KeyCode::PageDown);
+    assert_eq!(app.caption_line, 1);
+    assert_eq!(app.db.position, 0.);
+    type_keys(&mut app, "Wc");
+    assert!(app.captions && !app.expanded_viz);
+    type_keys(&mut app, "99c");
+    assert!(app.fullscreen && !app.captions);
+    assert_eq!(app.db.queue, queue);
+    key(&mut app, Esc);
+    type_keys(&mut app, ":captions");
+    key(&mut app, Enter);
+    assert!(app.fullscreen && app.captions);
+    key(&mut app, Esc);
+    assert!(app.dialog.is_none());
+    key(&mut app, Char('c'));
+    assert!(matches!(app.dialog, Some(Dialog::Confirm(_))));
+}
+
+#[test]
 fn automatic_playlists_play_and_copy_but_never_edit_a_saved_playlist() {
     let (_dir, mut db) = library();
     db.playlists

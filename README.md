@@ -59,6 +59,10 @@ The background takes its tint from the cover. Press **w** to cycle through **Wav
 
 Wave sends pulses from the center along flowing strands. Sphere renders a rotating 3D globe of dots with a light source above the left side. It blends the current theme with colors sampled from the cover. Bass hits raise two peaks along its upper edge and higher frequencies ripple around the rim. Cube rotates in perspective and pulses with the beat. These modes respond to volume, mute and timed lyrics. A matching `Song.lrc` file or embedded synced lyrics show the current line above the timeline. Enhanced LRC timestamps such as `[00:05.00]<00:05.00>First <00:05.50>light` also highlight each word. Songs without timestamps still drive the visualizer through the audio.
 
+Press **c** in Now Playing or enter `:captions` to swap the cover for a scrolling lyrics panel. The visualizer stays alongside it when space allows. Click a line, scroll over the lyrics or use **PgUp** and **PgDn** to seek between timed lines or read plain text. Press **c** again to restore the cover. Outside Now Playing, **c** still asks before clearing the queue.
+
+With the cover visible, a matching `Song.lrc` file or embedded synced lyrics show the current line above the timeline. Enhanced LRC timestamps such as `[00:05.00]<00:05.00>First <00:05.50>light` also highlight each word.
+
 ### Game and desktop audio
 
 Press **M** in Now Playing to follow your default desktop audio output, including games and other apps. Pause Lilt if you want to follow a game on its own. The visualizer then expands automatically. The playback buttons and volume keys still control Lilt. Change the game's volume in the game or your desktop mixer.
@@ -74,7 +78,8 @@ This optional mode uses `parec` with PulseAudio or PipeWire's PulseAudio service
 | **h**, **l** or **←**, **→** | Seek five seconds. You can also drag the timeline |
 | **j**, **k** or **↓**, **↑** | Lower or raise the volume |
 | **L**, **Ctrl+P**, **i** | Like the playing track, add it to a playlist or see its tags |
-| **8**, **9** | Open the queue or lyrics |
+| **c**, **PgUp** or **PgDn** | Swap the cover and lyrics, move between lines |
+| **8**, **9** | Open the queue or dedicated lyrics view |
 | **d**, **Y** | Download lyrics or find the song on YouTube |
 
 ## Lyrics

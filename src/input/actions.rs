@@ -18,6 +18,7 @@ pub(super) const ACTIONS: &[Action] = &[
     action("now", "Now playing", "f"),
     action("queue", "Play queue", "8"),
     action("lyrics", "Show lyrics", "9"),
+    action("captions", "Lyrics in Now Playing", "f c"),
     action("youtube", "Find music on YouTube", "y"),
     action("downloads", "Downloads", "D"),
     action("theme", "Choose a theme", "t"),

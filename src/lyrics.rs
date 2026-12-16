@@ -82,6 +82,7 @@ impl App {
                 if self.media.path.as_ref() == Some(&job.path) {
                     self.media.lyrics = lyrics;
                     self.view.lyric_scroll = None;
+                    self.caption_line = 0;
                 }
                 let title = self.db.track(&job.path).map_or("", display_title);
                 self.message(format!("{kind} lyrics saved  ·  {title}"));

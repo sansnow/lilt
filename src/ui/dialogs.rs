@@ -27,6 +27,8 @@ pub(super) const HELP: &[(&str, &str)] = &[
     (": Ctrl+K", "Find an action or command"),
     ("H", "Home · recent music & search"),
     ("f  F11", "Full screen / back"),
+    ("c", "Full screen · lyrics / cover"),
+    ("PgUp/Dn", "Move between lyric lines"),
     ("w", "Wave / Sphere / Cube / Bars"),
     (":sphere", "Open Sphere directly"),
     ("W", "Expand visualizer"),

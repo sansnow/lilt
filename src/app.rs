@@ -36,6 +36,8 @@ pub struct App {
     pub pending_g: bool,
     pub fullscreen: bool,
     pub expanded_viz: bool,
+    pub captions: bool,
+    pub caption_line: usize,
     pub monitor: Option<Box<crate::media::Monitor>>,
     position_at: Option<Instant>,
     pub discord_status: crate::discord::Status,
@@ -78,6 +80,8 @@ impl App {
             pending_g: false,
             fullscreen: false,
             expanded_viz: false,
+            captions: false,
+            caption_line: 0,
             monitor: None,
             position_at: None,
             discord_status: Default::default(),
@@ -460,6 +464,7 @@ impl App {
         self.db.current = Some(i);
         self.db.position = position;
         self.view.lyric_scroll = None;
+        self.caption_line = 0;
         self.dirty = true;
         if self.view.tab == Tab::Queue && self.view.query.is_empty() {
             self.view.cursor = i;
@@ -544,6 +549,16 @@ impl App {
             i - 1
         };
         self.start(prev, 0., false)
+    }
+
+    pub(crate) fn select_caption(&mut self, index: usize) -> Result<()> {
+        if let Some((time, _)) = self.media.lyrics.lines.get(index) {
+            if self.media.lyrics.synced {
+                return self.seek(*time);
+            }
+            self.caption_line = index;
+        }
+        Ok(())
     }
 
     pub fn seek(&mut self, time: f64) -> Result<()> {

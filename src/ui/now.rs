@@ -125,6 +125,33 @@ impl Layout {
             margin,
         }
     }
+
+    // Captions use a reading column rather than a square jacket. Stack on
+    // narrow screens, keeping the title and transport visible at minimum size.
+    fn with_captions(mut self) -> Self {
+        let body = Rect::new(self.margin, self.info.y, self.rail.width, self.info.height);
+        if body.width >= 54 && body.height >= 7 {
+            let gap = (body.width / 18).clamp(3, 9);
+            let column = (body.width - gap) / 2;
+            self.cover = Rect::new(body.x, body.y, column, body.height);
+            self.info = Rect::new(
+                self.cover.right() + gap,
+                body.y,
+                body.width - column - gap,
+                body.height,
+            );
+        } else {
+            let title = (body.height / 3).clamp(2, 9);
+            self.info = Rect::new(body.x, body.y, body.width, title);
+            self.cover = Rect::new(
+                body.x,
+                body.y + title + 1,
+                body.width,
+                body.height.saturating_sub(title + 1),
+            );
+        }
+        self
+    }
 }
 
 impl Ui {
@@ -134,12 +161,17 @@ impl Ui {
         let ratio = (font.height as f32 / font.width.max(1) as f32).clamp(1.3, 2.7);
         let track = app.featured().and_then(|p| app.db.track(p));
         let playing = app.player.active && !app.player.paused;
-        let expanded = app.db.spectrum && (app.expanded_viz || (app.monitor.is_some() && !playing));
-        let layout = Layout::new(
+        let expanded = app.db.spectrum
+            && (app.expanded_viz || (app.monitor.is_some() && !playing && !app.captions));
+        let captions = app.captions && !expanded && track.is_some();
+        let mut layout = Layout::new(
             area.as_size(),
             ratio,
-            !expanded && app.db.show_art && track.is_some(),
+            !captions && !expanded && app.db.show_art && track.is_some(),
         );
+        if captions {
+            layout = layout.with_captions();
+        }
         let tone = self.now.tone(t);
         if !self.mono && layout.cover.width > 0 {
             wash(f, layout, t, tone);
@@ -167,7 +199,9 @@ impl Ui {
             self.visualizer(f, app, panel, t, tone);
         } else if let Some(track) = track {
             let r = layout.cover;
-            if r.width > 0 && !hide_art(&self.picker, &app.dialog) {
+            if captions {
+                self.inline_lyrics(f, app, r, t);
+            } else if r.width > 0 && !hide_art(&self.picker, &app.dialog) {
                 if let Some(cover) = self.cover.as_mut() {
                     f.render_stateful_widget(
                         StatefulImage::<StatefulProtocol>::new()
@@ -194,7 +228,8 @@ impl Ui {
             center(f, area, mid + 1, "1  Library    a  Add music", t.accent);
         }
         self.now_controls(f, app, layout, t, track.map_or(0., |s| s.seconds), playing);
-        if app.db.current.is_some()
+        if !captions
+            && app.db.current.is_some()
             && (playing || app.monitor.is_none())
             && let Some(cue) = app.media.lyrics.cue(app.visual_time())
         {
@@ -271,7 +306,22 @@ impl Ui {
                 .push((Rect::new(right, y, len, 1), Click::Key(key)));
             right = right.saturating_sub(4);
         };
-        button("Esc  Close", KeyCode::Esc, t.sub);
+        button(
+            if w < 55 { "Esc" } else { "Esc  Close" },
+            KeyCode::Esc,
+            t.sub,
+        );
+        if w < 80 {
+            button(
+                if app.captions && !app.expanded_viz {
+                    "c  Cover"
+                } else {
+                    "c  Lyrics"
+                },
+                Char('c'),
+                t.accent,
+            );
+        }
         if w >= 68 {
             button("8  Queue", Char('8'), t.sub);
         }
@@ -470,7 +520,13 @@ impl Ui {
             if liked { t.love } else { t.sub },
         );
         if w >= 80 {
-            key(rail.x + 5, "Lyrics", '9', t.fg);
+            let active = app.captions && !app.expanded_viz;
+            key(
+                rail.x + 5,
+                if active { "c  Cover" } else { "c  Lyrics" },
+                'c',
+                if active { t.accent } else { t.fg },
+            );
         }
         let volume = if app.player.muted {
             "Mute".into()
@@ -593,6 +649,17 @@ mod tests {
                         assert!(rail.y < controls && controls < height);
                         if !art {
                             assert!(cover.is_empty());
+                            let lyrics = layout.with_captions();
+                            assert!(
+                                !lyrics.cover.is_empty() && !lyrics.cover.intersects(lyrics.info)
+                            );
+                            assert!(
+                                lyrics.cover.bottom() < rail.y && lyrics.info.bottom() < rail.y
+                            );
+                            assert!(
+                                lyrics.cover.right() <= rail.right()
+                                    && lyrics.info.right() <= rail.right()
+                            );
                         }
                     }
                 }

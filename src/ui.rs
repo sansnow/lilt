@@ -233,6 +233,7 @@ enum Click {
     Job(usize),
     Volume,
     Lyric(usize),
+    CaptionPanel,
     LikeCurrent,
     HomeLink(usize, usize),
     HomeStep(KeyCode),
@@ -275,7 +276,11 @@ impl Ui {
 
     pub fn loading(&self, app: &App) -> bool {
         self.gallery.loading()
-            || (!app.fullscreen && app.view.tab == Tab::Lyrics && self.lyrics.loading())
+            || ((if app.fullscreen {
+                app.captions
+            } else {
+                app.view.tab == Tab::Lyrics
+            }) && self.lyrics.loading())
     }
     pub fn update(&mut self, app: &mut App) {
         self.gallery.poll(&self.picker);
@@ -292,6 +297,7 @@ impl Ui {
             self.deck_cover = None;
             self.now.reset_motion();
             app.view.lyric_scroll = None;
+            app.caption_line = 0;
         }
         if let Some(img) = app.media.poll() {
             self.now.artwork(&img);
@@ -323,6 +329,21 @@ impl Ui {
                     )
                 {
                     return Ok(());
+                }
+                if app.dialog.is_none()
+                    && self.hits.iter().any(|(r, action)| {
+                        matches!(action, Click::CaptionPanel)
+                            && r.contains(Position::new(event.column, event.row))
+                    })
+                {
+                    return send(
+                        app,
+                        if event.kind == MouseEventKind::ScrollDown {
+                            KeyCode::PageDown
+                        } else {
+                            KeyCode::PageUp
+                        },
+                    );
                 }
                 let key = if event.kind == MouseEventKind::ScrollDown {
                     KeyCode::Down
@@ -366,6 +387,8 @@ impl Ui {
                         Click::LikeCurrent => {
                             app.toggle_like(app.featured().cloned().into_iter().collect())?
                         }
+                        Click::CaptionPanel => {}
+                        Click::Lyric(index) if app.fullscreen => app.select_caption(index)?,
                         Click::Lyric(index) => {
                             app.view.lyric_scroll = Some(index);
                             if app.media.lyrics.synced {

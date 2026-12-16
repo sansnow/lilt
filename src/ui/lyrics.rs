@@ -46,9 +46,12 @@ struct Verse {
 impl Verse {
     fn new(app: &App) -> Self {
         let lyrics = &app.media.lyrics;
-        let index = app
-            .view
-            .lyric_scroll
+        let manual = if app.fullscreen {
+            (!lyrics.synced).then_some(app.caption_line)
+        } else {
+            app.view.lyric_scroll
+        };
+        let index = manual
             .or_else(|| lyrics.active(app.visual_time()))
             .unwrap_or(0)
             .min(lyrics.lines.len().saturating_sub(1));
@@ -73,7 +76,7 @@ impl Verse {
         Self {
             lines,
             focus: index - from,
-            manual: app.view.lyric_scroll.is_some(),
+            manual: manual.is_some(),
             synced: lyrics.synced,
             busy: app.fetching_lyrics(),
             has_song: app.featured().is_some(),
@@ -97,20 +100,7 @@ impl Ui {
     pub(super) fn lyric_view(&mut self, f: &mut Frame, app: &mut App, t: Theme) {
         let area = f.area();
         let verse = Verse::new(app);
-        let native = if !self.mono
-            && self.picker.protocol_type() != ProtocolType::Halfblocks
-            && area.width >= 64
-            && area.height >= 18
-            && app.dialog.is_none()
-            && let Some(art) = &self.lyrics.art
-        {
-            self.lyrics
-                .renderer
-                .get_or_insert_with(|| artwork::Renderer::new(self.picker.clone()))
-                .draw(f, app, self.lyrics.revision, art, &verse, &mut self.hits)
-        } else {
-            false
-        };
+        let native = self.native_lyrics(f, app, area, &verse);
         if native {
             app.page_size = 5;
         } else {
@@ -124,6 +114,59 @@ impl Ui {
             tint(f, r, t.layer);
             center(f, r, y, note, t.fg);
         }
+    }
+
+    fn native_lyrics(&mut self, f: &mut Frame, app: &App, target: Rect, verse: &Verse) -> bool {
+        if self.mono
+            || self.picker.protocol_type() == ProtocolType::Halfblocks
+            || hide_art(&self.picker, &app.dialog)
+            || (!app.fullscreen && (target.width < 64 || target.height < 18))
+            || target.width < 28
+            || target.height < 10
+        {
+            return false;
+        }
+        let Some(art) = &self.lyrics.art else {
+            return false;
+        };
+        self.lyrics
+            .renderer
+            .get_or_insert_with(|| artwork::Renderer::new(self.picker.clone()))
+            .draw(
+                f,
+                app,
+                (self.lyrics.revision, art),
+                target,
+                verse,
+                &mut self.hits,
+            )
+    }
+
+    pub(super) fn inline_lyrics(&mut self, f: &mut Frame, app: &App, r: Rect, t: Theme) {
+        if r.is_empty() {
+            return;
+        }
+        self.hits.push((r, Click::CaptionPanel));
+        let verse = Verse::new(app);
+        if verse.lines.is_empty() {
+            let (label, key) = verse.action();
+            let y = r.y + r.height / 2;
+            let button = if verse.busy {
+                label.into()
+            } else {
+                format!(" {key}  {label} ")
+            };
+            center(f, r, y, &button, Style::new().fg(t.bg).bg(t.accent).bold());
+            if !verse.busy {
+                self.hits
+                    .push((Rect::new(r.x, y, r.width, 1), Click::Key(Char(key))));
+            }
+            return;
+        }
+        if self.native_lyrics(f, app, r, &verse) {
+            return;
+        }
+        self.verse_text(f, app, &verse, r, [t.bg, t.fg, t.sub]);
     }
 
     fn text_lyrics(&mut self, f: &mut Frame, app: &mut App, t: Theme, verse: &Verse) {
@@ -277,53 +320,9 @@ impl Ui {
                 ));
             }
         } else {
-            let cue = app.media.lyrics.cue(app.visual_time());
-            let blocks: Vec<_> = verse
-                .lines
-                .iter()
-                .enumerate()
-                .map(|(i, (_, text))| {
-                    let line = if i == verse.focus
-                        && !verse.manual
-                        && let Some(word) = cue.as_ref().and_then(|cue| cue.word.clone())
-                        && let Some(highlight) = text.get(word.clone())
-                    {
-                        Line::from(vec![
-                            Span::raw(&text[..word.start]),
-                            Span::styled(highlight, Style::new().fg(bg).bg(white).bold()),
-                            Span::raw(&text[word.end..]),
-                        ])
-                    } else {
-                        Line::raw(text.as_str())
-                    };
-                    let p = Paragraph::new(line).wrap(Wrap { trim: true });
-                    let height = p.line_count(words.width).min(usize::from(words.height)) as u16;
-                    (p, height)
-                })
-                .collect();
-            let gap = u16::from(h >= 20);
-            let above: i32 = blocks[..verse.focus]
-                .iter()
-                .map(|(_, h)| i32::from(*h + gap))
-                .sum();
-            let mut y = i32::from(mid - blocks[verse.focus].1 / 2) - above;
-            app.page_size = 0;
-            for (i, (p, height)) in blocks.into_iter().enumerate() {
-                let start = y.max(words.y.into());
-                let end = (y + i32::from(height)).min(words.bottom().into());
-                if end > start {
-                    let row = Rect::new(words.x, start as u16, words.width, (end - start) as u16);
-                    let style = match i.abs_diff(verse.focus) {
-                        0 => Style::new().fg(white).bold(),
-                        1 => Style::new().fg(dim),
-                        _ => Style::new().fg(gradient(bg, dim, 0.68)),
-                    };
-                    f.render_widget(p.scroll(((start - y) as u16, 0)).style(style), row);
-                    self.hits.push((row, Click::Lyric(verse.lines[i].0)));
-                    app.page_size += 1;
-                }
-                y += i32::from(height + gap);
-            }
+            app.page_size = self
+                .verse_text(f, app, verse, words, [bg, white, dim])
+                .max(1);
         }
         if !verse.synced {
             let (label, key) = verse.action();
@@ -339,5 +338,64 @@ impl Ui {
                 self.hits.push((row, Click::Key(Char(key))));
             }
         }
+    }
+
+    fn verse_text(
+        &mut self,
+        f: &mut Frame,
+        app: &App,
+        verse: &Verse,
+        words: Rect,
+        [bg, white, dim]: [Color; 3],
+    ) -> usize {
+        let mid = words.y + words.height / 2;
+        let cue = app.media.lyrics.cue(app.visual_time());
+        let blocks: Vec<_> = verse
+            .lines
+            .iter()
+            .enumerate()
+            .map(|(i, (_, text))| {
+                let line = if i == verse.focus
+                    && !verse.manual
+                    && let Some(word) = cue.as_ref().and_then(|cue| cue.word.clone())
+                    && let Some(highlight) = text.get(word.clone())
+                {
+                    Line::from(vec![
+                        Span::raw(&text[..word.start]),
+                        Span::styled(highlight, Style::new().fg(bg).bg(white).bold()),
+                        Span::raw(&text[word.end..]),
+                    ])
+                } else {
+                    Line::raw(text.as_str())
+                };
+                let p = Paragraph::new(line).wrap(Wrap { trim: true });
+                let height = p.line_count(words.width).min(usize::from(words.height)) as u16;
+                (p, height)
+            })
+            .collect();
+        let gap = u16::from(words.height >= 10);
+        let above: i32 = blocks[..verse.focus]
+            .iter()
+            .map(|(_, h)| i32::from(*h + gap))
+            .sum();
+        let mut y = i32::from(mid - blocks[verse.focus].1 / 2) - above;
+        let mut visible = 0;
+        for (i, (p, height)) in blocks.into_iter().enumerate() {
+            let start = y.max(words.y.into());
+            let end = (y + i32::from(height)).min(words.bottom().into());
+            if end > start {
+                let row = Rect::new(words.x, start as u16, words.width, (end - start) as u16);
+                let style = match i.abs_diff(verse.focus) {
+                    0 => Style::new().fg(white).bold(),
+                    1 => Style::new().fg(dim),
+                    _ => Style::new().fg(gradient(bg, dim, 0.68)),
+                };
+                f.render_widget(p.scroll(((start - y) as u16, 0)).style(style), row);
+                self.hits.push((row, Click::Lyric(verse.lines[i].0)));
+                visible += 1;
+            }
+            y += i32::from(height + gap);
+        }
+        visible
     }
 }

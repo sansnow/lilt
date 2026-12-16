@@ -219,6 +219,11 @@ impl App {
             }
             "lyrics" if !arg.trim().is_empty() => self.download_lyrics_as(arg)?,
             "lyrics" => self.lyrics_view(),
+            "captions" => {
+                self.captions = !self.fullscreen || self.expanded_viz || !self.captions;
+                self.expanded_viz = false;
+                self.fullscreen = true;
+            }
             "next" => self.next(false)?,
             "previous" | "prev" | "back" => self.previous()?,
             "play" if !self.player.active || self.player.paused => self.play_pause()?,
@@ -877,6 +882,21 @@ impl App {
                 Char('r') => {
                     self.cycle_repeat();
                     return Ok(());
+                }
+                Char('c') => return self.command("captions"),
+                PageUp | PageDown if self.captions && !self.expanded_viz => {
+                    let lyrics = &self.media.lyrics;
+                    let current = if lyrics.synced {
+                        lyrics.active(self.visual_time())
+                    } else {
+                        Some(self.caption_line)
+                    };
+                    let next = match current {
+                        None => 0,
+                        Some(i) if key.code == PageUp => i.saturating_sub(1),
+                        Some(i) => i + 1,
+                    };
+                    return self.select_caption(next);
                 }
                 Char('w') => {
                     self.db.visualizer = self.db.visualizer.next();

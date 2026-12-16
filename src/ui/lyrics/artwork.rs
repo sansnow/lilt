@@ -16,6 +16,7 @@ use std::{
 #[derive(Clone, PartialEq)]
 struct Album {
     revision: u64,
+    inline: bool,
     size: Size,
     title: String,
     artist: String,
@@ -91,8 +92,8 @@ impl Renderer {
         &mut self,
         f: &mut Frame,
         app: &App,
-        revision: u64,
-        art: &Arc<DynamicImage>,
+        (revision, art): (u64, &Arc<DynamicImage>),
+        target: Rect,
         verse: &Verse,
         hits: &mut Hits,
     ) -> bool {
@@ -102,13 +103,18 @@ impl Renderer {
         let req = Request {
             album: Album {
                 revision,
-                size: f.area().as_size(),
+                inline: app.fullscreen,
+                size: target.as_size(),
                 show_art: app.db.show_art,
                 title: clip(library::display_title(track), 180),
                 artist: clip(library::display_artist(track), 160),
             },
             playback: Playback {
-                elapsed: app.visual_time().max(0.) as u32,
+                elapsed: if app.fullscreen {
+                    0
+                } else {
+                    app.visual_time().max(0.) as u32
+                },
                 duration: track.seconds.round() as u32,
                 playing: app.player.active && !app.player.paused,
             },
@@ -140,11 +146,14 @@ impl Renderer {
         if key.album != self.requested.as_ref().unwrap().album {
             return false;
         }
+        let place = |r: Rect| {
+            Rect::new(target.x + r.x, target.y + r.y, r.width, r.height).intersection(target)
+        };
         for piece in pieces {
             for (area, tile) in &piece.tiles {
-                f.render_widget(Image::new(tile), *area);
+                f.render_widget(Image::new(tile), place(*area));
             }
-            hits.extend_from_slice(&piece.hits);
+            hits.extend(piece.hits.iter().map(|(r, action)| (place(*r), *action)));
         }
         true
     }
@@ -399,10 +408,23 @@ impl Scene {
     fn new(p: &mut Painter, album: &Album, art: &DynamicImage) -> Option<Self> {
         let size = album.size;
         let (w, h) = (u32::from(size.width) * p.cw, u32::from(size.height) * p.ch);
-        if w < 420 || h < 240 || u64::from(w) * u64::from(h) > 10_000_000 {
+        let (min_w, min_h) = if album.inline { (220, 160) } else { (420, 240) };
+        if w < min_w || h < min_h || u64::from(w) * u64::from(h) > 10_000_000 {
             return None;
         }
         let mut pixels = backdrop(art, w, h, album.show_art);
+        if album.inline {
+            return Some(Self {
+                album: album.clone(),
+                pixels,
+                still: Piece::default(),
+                rail: Rect::default(),
+                lyrics: Rect::new(0, 0, size.width, size.height),
+                transport: None,
+                stanza: None,
+                focus: None,
+            });
+        }
         let split = size.width * 44 / 100;
         let (w, h) = (w as f32, h as f32);
         let cx = w * 0.241;
@@ -491,10 +513,11 @@ impl Scene {
     }
 
     fn render(&mut self, p: &mut Painter, r: &Request) -> Option<Vec<Piece>> {
-        if self
-            .transport
-            .as_ref()
-            .is_none_or(|(key, _)| *key != r.playback)
+        if !self.album.inline
+            && self
+                .transport
+                .as_ref()
+                .is_none_or(|(key, _)| *key != r.playback)
         {
             self.transport = Some((r.playback, self.playback(p, r.playback)?));
         }
@@ -504,11 +527,11 @@ impl Scene {
             self.stanza = Some((r.verse.clone(), s, rect, font));
         }
         let (_, neighbors, rect, font) = self.stanza.as_ref()?;
-        let mut pieces = vec![
-            self.still.clone(),
-            self.transport.as_ref()?.1.clone(),
-            neighbors.clone(),
-        ];
+        let mut pieces = Vec::with_capacity(4);
+        if let Some((_, transport)) = &self.transport {
+            pieces.extend([self.still.clone(), transport.clone()]);
+        }
+        pieces.push(neighbors.clone());
         if let Some((index, line)) = r.verse.lines.get(r.verse.focus) {
             if self.focus.as_ref().is_none_or(|(key, _)| *key != r.word) {
                 let mut active = p.crop(&self.pixels, *rect);
@@ -639,7 +662,11 @@ impl Scene {
         let (w, h) = (img.width() as f32, img.height() as f32);
         let x = w * 0.062;
         let width = w * 0.807;
-        let mut size = (width / 16.8).min(h * 0.052);
+        let mut size = if self.album.inline {
+            (width / 14.).min(h * 0.085).max(14.)
+        } else {
+            (width / 16.8).min(h * 0.052)
+        };
         let origin = f32::from(self.lyrics.x) * p.cw as f32;
         if !v.synced {
             let y = if v.lines.is_empty() {
