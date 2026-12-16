@@ -31,3 +31,9 @@ walkdir = "2"
 
 [profile.release]
 strip = true
+
+# Keep dependency builds compact. Retain assertions, overflow checks and
+# source locations in development without accumulating incremental objects.
+[profile.dev]
+debug = "line-tables-only"
+incremental = false

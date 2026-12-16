@@ -190,6 +190,8 @@ cargo build --release --locked
 cargo install --path . --locked
 ```
 
+After installing, `cargo clean` removes generated build files in `target/`. The installed binary and your music library stay in place. The next build recompiles dependencies.
+
 Use a UTF-8 terminal. Try 140 × 44 for a spacious grid, or 80 × 24 for a compact view. The sidebar collapses on small terminals. Use **Tab** to change views. Graphics support is detected on startup, with a Unicode block fallback.
 
 | Environment variable | Effect |
