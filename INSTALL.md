@@ -36,7 +36,7 @@ The script uses existing mpv and FFmpeg commands when available. Otherwise it fe
 3. For YouTube, press **y**, type a song and press **Enter** to search. Select a result and press **Enter** again to stream it. Press **d** to download music you have permission to save.
 4. Press **f** for Now Playing, **w** for the next visualizer, **9** for lyrics, **?** for shortcuts and **q** to save and quit.
 
-You can also start with a path, such as `lilt "C:\Music\Album"` on Windows or `lilt ~/Music` in a Unix shell. See the [player guide](https://github.com/sansnow/lilt#first-listen) for playlists, themes, lyrics and Discord.
+You can also start with a path, such as `lilt "C:\Music\Album"` on Windows or `lilt ~/Music` in a Unix shell. See the [player guide](GUIDE.md) for playlists, themes, lyrics and Discord.
 
 ## Choose what gets installed
 
@@ -62,6 +62,8 @@ curl -fsSL https://github.com/sansnow/lilt/releases/latest/download/install.sh |
 For an offline install, download the matching installer, archive and [SHA256SUMS](https://github.com/sansnow/lilt/releases/latest/download/SHA256SUMS) from the same release. Use the local folder option with the no-dependencies option. Have mpv available before you play music.
 
 ## Manual downloads
+
+If your system isn’t listed, see [Build and test](GUIDE.md#build-and-test).
 
 Use x64 for Intel or AMD computers. Use ARM64 for Apple silicon, Windows on Arm or a 64-bit ARM Linux system. On Linux and macOS, `uname -m` prints `x86_64`, `arm64` or `aarch64`. On Windows, see **Settings → System → About → System type**.
 

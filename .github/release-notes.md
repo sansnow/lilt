@@ -14,6 +14,6 @@ curl -fsSL https://github.com/sansnow/lilt/releases/latest/download/install.sh |
 
 Press **a** to add music, **y** to search YouTube and **?** for shortcuts. Run `lilt --doctor` to check playback.
 
-[Setup guide and manual downloads](https://github.com/sansnow/lilt/blob/main/INSTALL.md) · [Player guide](https://github.com/sansnow/lilt#first-listen)
+[Setup guide and manual downloads](https://github.com/sansnow/lilt/blob/main/INSTALL.md) · [Player guide](https://github.com/sansnow/lilt/blob/main/GUIDE.md)
 
 For manual installs, choose the archive for your system. Pick **x64** for Intel or AMD and **arm64** for Apple silicon or Windows and Linux on Arm. The archives need mpv on PATH. The installers handle audio tools for you and verify the package against SHA256SUMS.

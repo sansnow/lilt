@@ -6,6 +6,7 @@ on:
     paths:
       - 'src/**'
       - 'README.md'
+      - 'GUIDE.md'
       - 'INSTALL.md'
       - '.github/release-notes.md'
       - 'install.sh'
@@ -83,7 +84,7 @@ jobs:
         if: runner.os != 'Windows'
         run: |
           mkdir package dist
-          cp "target/$CARGO_BUILD_TARGET/release/lilt" README.md config.example.toml package/
+          cp "target/$CARGO_BUILD_TARGET/release/lilt" README.md GUIDE.md config.example.toml package/
           if test -f INSTALL.md; then cp INSTALL.md package/; fi
           ./package/lilt --version
           ./package/lilt --help
@@ -93,7 +94,7 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory dist, package
-          Copy-Item "target/$env:CARGO_BUILD_TARGET/release/lilt.exe", README.md, config.example.toml package
+          Copy-Item "target/$env:CARGO_BUILD_TARGET/release/lilt.exe", README.md, GUIDE.md, config.example.toml package
           if (Test-Path INSTALL.md) { Copy-Item INSTALL.md package }
           ./package/lilt.exe --version
           if ($LASTEXITCODE) { throw "Lilt did not start" }
