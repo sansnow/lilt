@@ -1,0 +1,138 @@
+name: Desktop builds
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+    paths:
+      - 'src/**'
+      - 'Cargo.*'
+      - '.github/workflows/release.yml'
+      - 'discord-app-id.txt'
+      - 'config.example.toml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  LILT_NO_MPRIS: 1
+  LILT_AO: 'null'
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux-x64
+            host: ubuntu-24.04
+            target: x86_64-unknown-linux-musl
+          - name: linux-arm64
+            host: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-musl
+          - name: macos-x64
+            host: macos-15-intel
+            target: x86_64-apple-darwin
+          - name: macos-arm64
+            host: macos-15
+            target: aarch64-apple-darwin
+          - name: windows-x64
+            host: windows-2025
+            target: x86_64-pc-windows-msvc
+          - name: windows-arm64
+            host: windows-11-arm
+            target: aarch64-pc-windows-msvc
+    runs-on: ${{ matrix.host }}
+    env:
+      CARGO_BUILD_TARGET: ${{ matrix.target }}
+      PACKAGE: lilt-${{ matrix.name }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Linux build and playback dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends musl-tools mpv ffmpeg
+      - name: Install Rust target
+        run: rustup toolchain install stable --profile minimal --target ${{ matrix.target }} --no-self-update
+      - uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a # v2
+        with:
+          key: ${{ matrix.target }}
+      - name: Compile Lilt
+        run: cargo +stable build --release --locked
+      - name: Run Linux tests
+        if: runner.os == 'Linux'
+        run: cargo +stable test --release --locked
+      - name: Check native file handling
+        if: runner.os != 'Linux'
+        run: cargo +stable test --release --locked publishing_does_not_overwrite_an_existing_song
+      - name: Test and package Unix executable
+        if: runner.os != 'Windows'
+        run: |
+          mkdir package dist
+          cp "target/$CARGO_BUILD_TARGET/release/lilt" README.md config.example.toml package/
+          if test -f INSTALL.md; then cp INSTALL.md package/; fi
+          ./package/lilt --version
+          ./package/lilt --help
+          tar -C package -czf "dist/$PACKAGE.tar.gz" .
+      - name: Test and package Windows executable
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory dist, package
+          Copy-Item "target/$env:CARGO_BUILD_TARGET/release/lilt.exe", README.md, config.example.toml package
+          if (Test-Path INSTALL.md) { Copy-Item INSTALL.md package }
+          ./package/lilt.exe --version
+          if ($LASTEXITCODE) { throw "Lilt did not start" }
+          ./package/lilt.exe --help
+          if ($LASTEXITCODE) { throw "Lilt help failed" }
+          Compress-Archive -Path package/* -DestinationPath "dist/$env:PACKAGE.zip"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ${{ env.PACKAGE }}
+          path: dist/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  publish:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: lilt-*
+          merge-multiple: true
+          path: dist
+      - name: Verify release contents and generate checksums
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml)
+          test "$GITHUB_REF_NAME" = "v$version"
+          cp install.sh install.ps1 INSTALL.md dist/
+          cd dist
+          for arch in x64 arm64; do
+            for os in linux macos; do
+              tar -tzf "lilt-$os-$arch.tar.gz" | grep -Fx './lilt'
+            done
+            unzip -t "lilt-windows-$arch.zip" lilt.exe
+          done
+          sha256sum lilt-* install.sh install.ps1 INSTALL.md > SHA256SUMS
+      - name: Publish all platforms together
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --latest \
+            --title "Lilt $GITHUB_REF_NAME" --notes-file .github/release-notes.md
