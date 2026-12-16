@@ -1,6 +1,26 @@
 # Lilt
 
-Lilt is a music player for the Linux terminal. Browse cover art, organize playlists and play local music with mpv. Stream YouTube songs directly or queue downloads while listening. Local playback works offline and needs no MPD setup.
+Lilt is a terminal music player for Linux, macOS and Windows. Browse cover art, organize playlists and play local music with mpv. Stream YouTube songs directly or queue downloads while listening. Local playback works offline and needs no MPD setup.
+
+## Install
+
+**Linux or macOS** · Run in a terminal as your usual user.
+
+```sh
+curl -fsSL https://github.com/sansnow/lilt/releases/latest/download/install.sh | sh
+```
+
+**Windows** · Run in PowerShell.
+
+```powershell
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/sansnow/lilt/main/install.ps1)))
+```
+
+Open a new terminal and type **`lilt`**. Press **a** to add music or **y** to search YouTube. Press **?** for help.
+
+Both installers pick the x64 or ARM64 build, verify the download and set up playback. No compiler or GitHub account needed. Rerun the same command to update. Use `lilt --doctor` to check your setup.
+
+[Setup and troubleshooting](INSTALL.md) · [Download a release](https://github.com/sansnow/lilt/releases/latest) · [Inspect the shell script](install.sh) · [Inspect the PowerShell script](install.ps1)
 
 ## First listen
 
@@ -73,7 +93,7 @@ With the cover visible, a matching `Song.lrc` file or embedded synced lyrics sho
 
 Press **M** in Now Playing to follow your default desktop audio output, including games and other apps. Pause Lilt if you want to follow a game on its own. The visualizer then expands automatically. The playback buttons and volume keys still control Lilt. Change the game's volume in the game or your desktop mixer.
 
-This optional mode uses `parec` with PulseAudio or PipeWire's PulseAudio service. It reads the default output mix in memory and never requests the microphone, saves audio or sends it to Discord. Press **M** again to return to the song. Hiding the visualizer, exiting Now Playing or quitting stops monitoring. Lilt always starts with song audio.
+On Linux this optional mode uses `parec` with PulseAudio or PipeWire's PulseAudio service. It reads the default output mix in memory and never requests the microphone, saves audio or sends it to Discord. Press **M** again to return to the song. Hiding the visualizer, exiting Now Playing or quitting stops monitoring. Lilt always starts with song audio.
 
 | Keys in Now Playing | Action |
 | --- | --- |
@@ -104,7 +124,7 @@ Sharing starts **off**. Press **C** to turn it on or off. Lilt remembers your ch
 
 During playback, Lilt sends the title, artist and playback times over [Discord's local RPC connection](https://docs.discord.com/developers/topics/rpc). For tracks downloaded through Lilt it can include the album and a public YouTube thumbnail URL. Local audio and cover files stay on your machine. Pausing, stopping, disabling sharing or quitting clears Lilt's activity. If the desktop client is closed, Lilt retries in the background while music plays.
 
-For maintainers, the build reads Lilt’s public numeric Application ID from [discord-app-id.txt](discord-app-id.txt). Override it at build time with `LILT_DISCORD_CLIENT_ID` or locally with `discord_client_id` in [config.example.toml](config.example.toml). Never include a token or secret.
+For maintainers, the build reads Lilt’s public numeric Application ID from [discord-app-id.txt](https://github.com/sansnow/lilt/blob/main/discord-app-id.txt). Override it at build time with `LILT_DISCORD_CLIENT_ID` or locally with `discord_client_id` in [config.example.toml](config.example.toml). Never include a token or secret.
 
 ## Covers, thumbnails and themes
 
@@ -125,7 +145,7 @@ Press **t** to open the theme picker. Use **j** and **k** to preview colors, **E
 
 The other built-in palettes are Catppuccin Mocha, Macchiato, Frappé and Latte, Tokyo Night and Tokyo Night Storm, Gruvbox Dark and Light, Nord, Kanagawa and Kanagawa Dragon, Everforest, Rosé Pine and Rosé Pine Dawn, Dracula, Solarized Dark and Light, One Dark, Ayu Dark and Monokai.
 
-Edit `~/.config/lilt/config.toml` (or `$XDG_CONFIG_HOME/lilt/config.toml`) and restart Lilt. [config.example.toml](config.example.toml) shows all the color keys. You can add multiple palettes and override just the colors you want.
+Edit [your platform’s config.toml](INSTALL.md#update-back-up-or-uninstall) and restart Lilt. [config.example.toml](config.example.toml) shows all the color keys. You can add multiple palettes and override just the colors you want.
 
 ```toml
 download_dir = "~/Music/Lilt"
@@ -155,7 +175,7 @@ Downloads run while Lilt is open, including when you change views or play music.
 
 Lilt uses yt-dlp and FFmpeg to save variable-bitrate MP3s with available tags and artwork. It keeps source metadata including title, artist, album, date, genre and track number when supplied. For missing album or track tags on a new playlist download, Lilt uses the playlist name and position. The channel and upload date can stand in for missing artist and release date. Some uploads have limited metadata.
 
-By default, music goes in the **Lilt** subfolder of your Music directory, usually `~/Music/Lilt`. Set `parallel_downloads` from 1 to 4. Lilt stages partial transfers under `.lilt-partial` and publishes finished audio without overwriting other files. If the configuration is invalid, downloads wait until you fix it and restart. Select a failed transfer to see the error. Check your connection, yt-dlp, Node.js and FFmpeg, then press **Enter**. Unavailable, private or restricted videos may fail.
+By default, music goes in the **Lilt** subfolder of your Music directory, usually `~/Music/Lilt`. Set `parallel_downloads` from 1 to 4. Lilt stages partial transfers under `.lilt-partial` and publishes finished audio without overwriting other files. If the configuration is invalid, downloads wait until you fix it and restart. Select a failed transfer to see the error. Check your connection, yt-dlp, Deno or Node.js, and FFmpeg, then press **Enter**. Unavailable, private or restricted videos may fail.
 
 Search terms and URLs are sent to YouTube via yt-dlp. Lilt ignores external yt-dlp configuration. Only download music you have permission to save.
 
@@ -201,7 +221,7 @@ Click a sidebar item, cover, track, playback button, volume bar or timeline. Wid
 
 ## Files and privacy
 
-- Lilt indexes files in place. It stores its catalog, queue, playlists, transfer history and preferences in `$XDG_DATA_HOME/lilt/library.json`, normally `~/.local/share/lilt/library.json`. Only one player can write to a library at once.
+- Lilt indexes files in place. It stores its catalog, queue, playlists, transfer history and preferences in [your local library.json](INSTALL.md#update-back-up-or-uninstall). Only one player can write to a library at once.
 - **d** removes the selected entry from Queue, Liked or an open playlist. Deleting a playlist or removing a song from the library asks for confirmation. Removing from the library also removes that song from playlists and the queue. Your audio file stays on disk. Import it again to undo the library exclusion.
 - Open an M3U or M3U8 file directly to import a playlist. Relative paths are resolved from that file. Lilt skips remote URLs. Export writes absolute paths and refuses to overwrite an existing file.
 - MP3, FLAC, WAV, M4A, Ogg, Opus, AAC, AIFF and other local formats play through mpv. Tag support varies by format. Lilt reads embedded covers and nearby images such as `cover.jpg`, `folder.png` or `Song.webp` alongside `Song.mp3`.
@@ -210,7 +230,7 @@ Click a sidebar item, cover, track, playback button, volume bar or timeline. Wid
 
 ## Build and test
 
-Install Rust and mpv. For the YouTube features use a current [yt-dlp](https://github.com/yt-dlp/yt-dlp), Node.js, FFmpeg with MP3 encoding and ffprobe. FFmpeg also powers the visualizer. For a user-local install with `cargo install`, put `~/.cargo/bin` on your PATH.
+Install Rust and mpv. For the YouTube features use a current [yt-dlp](https://github.com/yt-dlp/yt-dlp), Deno 2.3+ or Node.js 22+, FFmpeg with MP3 encoding and ffprobe. FFmpeg also powers the visualizer. For a user-local install with `cargo install`, put `~/.cargo/bin` on your PATH.
 
 ```sh
 cargo build --release --locked
@@ -238,3 +258,7 @@ cargo test --locked
 ```
 
 Tests create temporary audio files and use mpv's null output. The Discord tests use a private simulated client. The live YouTube and lyrics tests are opt-in with `cargo test --locked -- --ignored`. The suite never plays sound, changes your collection or publishes to your profile.
+
+## Publishing a release
+
+Update the version in Cargo.toml and Cargo.lock. Push the commit to `main` and check [Desktop builds](https://github.com/sansnow/lilt/actions/workflows/release.yml). Push a tag matching the package version, such as `v0.12.0`. The workflow rebuilds all six packages, checks the installers and attaches the archives, scripts, guide and SHA-256 hashes to a single GitHub release. A branch push alone never publishes a release.
