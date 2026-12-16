@@ -619,8 +619,12 @@ impl App {
                     {
                         self.download(list.clone())?;
                     } else if let Some(item) = self.search.current().selected().cloned() {
-                        if item.playlist && code == Enter {
-                            self.search.open(item)?;
+                        if code == Enter {
+                            if item.playlist {
+                                self.search.open(item)?;
+                            } else {
+                                self.stream(item)?;
+                            }
                         } else {
                             self.download(item)?;
                         }
@@ -810,6 +814,16 @@ impl App {
             self.pending_g = false;
             self.dialog = Some(Dialog::Input(Prompt::Command(0), String::new()));
             return Ok(());
+        }
+        if key.code == Esc
+            && self.view.tab == View::YouTube
+            && !self.fullscreen
+            && self
+                .resolver
+                .as_ref()
+                .is_some_and(|job| job.selection.is_some())
+        {
+            return self.cancel_selection();
         }
         let was_fullscreen = self.fullscreen;
         // Global shortcuts are handled after text inputs but before view-specific navigation.

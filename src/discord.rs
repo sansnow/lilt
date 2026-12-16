@@ -68,7 +68,7 @@ impl Listening {
             return None;
         }
         let path = app.db.current_path()?;
-        let track = app.db.tracks.get(path)?;
+        let track = app.db.track(path)?;
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .ok()?
@@ -84,6 +84,7 @@ impl Listening {
                 .iter()
                 .find(|j| j.path() == Some(path))
                 .and_then(|j| j.entry.thumbnail_id())
+                .or_else(|| crate::online::video_id(path))
                 .filter(|id| id.len() == 11 && crate::online::valid_id(id))
                 .map(str::to_owned),
             start: (now - app.db.position).round() as u64,

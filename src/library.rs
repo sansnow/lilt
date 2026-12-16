@@ -100,6 +100,11 @@ pub struct RecentSearch {
 pub struct Library {
     pub roots: BTreeSet<PathBuf>,
     pub tracks: BTreeMap<PathBuf, Track>,
+    // Public watch links never appear in the local index or Installed.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub streams: BTreeMap<PathBuf, Track>,
+    #[serde(skip)]
+    stream_catalog: OnceLock<catalog::Catalog>,
     pub liked: BTreeSet<PathBuf>,
     pub playlists: BTreeMap<String, Vec<PathBuf>>,
     pub queue: Vec<PathBuf>,
@@ -139,6 +144,8 @@ impl Default for Library {
         Self {
             roots: Default::default(),
             tracks: Default::default(),
+            streams: Default::default(),
+            stream_catalog: Default::default(),
             liked: Default::default(),
             playlists: Default::default(),
             queue: vec![],
@@ -214,7 +221,10 @@ impl Library {
             Err(e) => return Err(e.into()),
         };
         db.volume = db.volume.min(100);
-        db.recent.retain(|path| db.tracks.contains_key(path));
+        db.streams
+            .retain(|path, _| crate::online::video_id(path).is_some());
+        db.recent
+            .retain(|path| db.tracks.contains_key(path) || db.streams.contains_key(path));
         if db
             .queue
             .iter()
@@ -256,7 +266,45 @@ impl Library {
     }
 
     pub fn track(&self, path: &Path) -> Option<&Track> {
-        self.tracks.get(path)
+        self.tracks.get(path).or_else(|| self.streams.get(path))
+    }
+
+    pub fn remember_stream(&mut self, item: &crate::online::Entry) -> Result<PathBuf> {
+        let path = PathBuf::from(item.url()?);
+        anyhow::ensure!(
+            crate::online::video_id(&path).is_some(),
+            "Choose a YouTube song"
+        );
+        self.stream_catalog.take();
+        self.streams.insert(
+            path.clone(),
+            Track {
+                title: item.title.clone(),
+                artist: item.artist.clone(),
+                album: "YouTube".into(),
+                seconds: f64::from(item.duration),
+                ..Default::default()
+            },
+        );
+        Ok(path)
+    }
+
+    pub fn prune_streams(&mut self) {
+        if self.streams.is_empty() {
+            return;
+        }
+        let used: HashSet<_> = self
+            .queue
+            .iter()
+            .chain(&self.recent)
+            .chain(&self.liked)
+            .chain(self.playlists.values().flatten())
+            .collect();
+        let before = self.streams.len();
+        self.streams.retain(|path, _| used.contains(path));
+        if self.streams.len() != before {
+            self.stream_catalog.take();
+        }
     }
 
     pub fn current_path(&self) -> Option<&PathBuf> {

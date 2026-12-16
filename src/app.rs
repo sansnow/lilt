@@ -1,3 +1,4 @@
+mod streams;
 use std::{
     path::{Path, PathBuf},
     sync::mpsc::{Receiver, TryRecvError},
@@ -31,6 +32,7 @@ pub struct App {
     pub db: Library,
     pub settings: crate::settings::Settings,
     pub search: crate::online::Search,
+    pub resolver: Option<crate::online::Resolver>,
     pub transfers: crate::online::Transfers,
     pub grid_cols: usize,
     pub pending_g: bool,
@@ -74,6 +76,7 @@ impl App {
             db,
             settings: Default::default(),
             search: Default::default(),
+            resolver: None,
             transfers: Default::default(),
             grid_cols: 1,
             places: std::array::from_fn(|_| None),
@@ -246,6 +249,18 @@ impl App {
 
     // mpv's position notifications are slower than a visualizer repaint.
     // Interpolate between them without advancing during loading or long stalls.
+    pub fn analysis(&self, position: f64) -> Option<&crate::media::Analysis> {
+        if self
+            .db
+            .current_path()
+            .is_some_and(|p| crate::online::video_id(p).is_some())
+        {
+            self.player.frame(position)
+        } else {
+            self.media.frame(position)
+        }
+    }
+
     pub fn visual_time(&self) -> f64 {
         let offset = if self.player.active && !self.player.paused {
             self.position_at
@@ -260,6 +275,7 @@ impl App {
         if let Some(Dialog::Input(crate::input::Prompt::Path(state), text)) = &mut self.dialog {
             state.poll(text);
         }
+        self.poll_stream()?;
         self.poll_lyrics();
         self.poll_mix()?;
         if !self.fullscreen || !self.db.spectrum {
@@ -324,28 +340,23 @@ impl App {
                 }
                 Event::Duration(length) => {
                     if let Some(i) = self.db.current
-                        && let Some(t) = self.db.tracks.get_mut(&self.db.queue[i])
+                        && let Some(t) = self
+                            .db
+                            .tracks
+                            .get_mut(&self.db.queue[i])
+                            .or_else(|| self.db.streams.get_mut(&self.db.queue[i]))
                     {
                         t.seconds = length;
                     }
                 }
-                Event::End => self.next(true)?,
-                Event::Failed(reason) => {
-                    let title = self
-                        .db
-                        .current_path()
-                        .and_then(|p| self.db.tracks.get(p))
-                        .map_or("file", |t| &t.title);
-                    let message = format!("Cannot play {title}  ·  {reason}");
-                    self.failed += 1;
-                    // Don't spin forever on an unavailable drive with repeat enabled.
-                    if self.failed < self.db.queue.len().min(5) && self.db.repeat != Repeat::One {
-                        self.next(true)?;
-                    } else {
-                        self.stop()?;
+                // A chosen result takes priority over advancing the old queue.
+                Event::End | Event::Failed(_) if self.resolver.is_some() => {
+                    if let Some(job) = &mut self.resolver {
+                        job.advance_on_cancel = true;
                     }
-                    self.message(message);
                 }
+                Event::End => self.next(true)?,
+                Event::Failed(reason) => self.playback_failed(reason)?,
                 Event::Disconnected => {
                     bail!("mpv exited unexpectedly. Check your mpv installation and audio device")
                 }
@@ -429,6 +440,12 @@ impl App {
     }
 
     pub fn play_pause(&mut self) -> Result<()> {
+        if let Some(job) = &mut self.resolver
+            && job.selection.is_none()
+        {
+            job.paused = !job.paused;
+            return Ok(());
+        }
         if self.player.active {
             self.position_at = None;
             self.player.set_pause(!self.player.paused)
@@ -449,7 +466,24 @@ impl App {
         let Some(path) = self.db.queue.get(i) else {
             bail!("Queue is empty")
         };
-        self.player.play(path, position, paused)?;
+        self.resolver = None;
+        if let Some(id) = crate::online::video_id(path) {
+            let job = crate::online::Resolver::new(id, None, paused);
+            self.player.stop()?;
+            self.set_current(i, position);
+            self.resolver = match job {
+                Ok(job) => Some(job),
+                Err(error) => return self.playback_failed(error.to_string()),
+            };
+            self.message("Connecting to YouTube…");
+        } else {
+            self.player.play(path, position, paused)?;
+            self.set_current(i, position);
+        }
+        Ok(())
+    }
+
+    fn set_current(&mut self, i: usize, position: f64) {
         self.mix = None;
         self.listened = 0.;
         self.position_at = None;
@@ -461,10 +495,9 @@ impl App {
         if self.view.tab == Tab::Queue && self.view.query.is_empty() {
             self.view.cursor = i;
         }
-        Ok(())
     }
 
-    fn reset_order(&mut self) {
+    pub(crate) fn reset_order(&mut self) {
         self.mix = None;
         self.history.clear();
         self.upcoming.clear();
@@ -515,6 +548,7 @@ impl App {
         if let Some(n) = next {
             self.start(n, 0., false)?;
         } else {
+            self.resolver = None;
             self.db.position = 0.;
             self.db.current = None;
             self.reset_order();
@@ -565,6 +599,14 @@ impl App {
         if duration > 0. {
             position = position.min((duration - 0.1).max(0.));
         }
+        if self
+            .resolver
+            .as_ref()
+            .is_some_and(|job| job.selection.is_none())
+        {
+            self.db.position = position;
+            return Ok(());
+        }
         if !self.player.active {
             return self.start(i, position, true);
         }
@@ -584,7 +626,14 @@ impl App {
     }
 
     pub fn enqueue(&mut self, next: bool) -> Result<()> {
-        let paths = self.selected_paths();
+        let paths = if self.view.tab == Tab::YouTube && !self.fullscreen {
+            let Some(item) = self.search.current().selected() else {
+                bail!("Choose a song first")
+            };
+            vec![self.db.remember_stream(item)?]
+        } else {
+            self.selected_paths()
+        };
         if paths.is_empty() {
             bail!("Select music first")
         }
@@ -712,6 +761,7 @@ impl App {
     }
 
     pub fn stop(&mut self) -> Result<()> {
+        self.resolver = None;
         self.player.stop()?;
         self.listened = 0.;
         self.db.current = None;
@@ -736,7 +786,7 @@ impl App {
         if let Some(i) = self.db.current {
             if target == i {
                 let next = i.min(self.db.queue.len() - 1);
-                if self.player.active {
+                if self.player.active || self.resolver.is_some() {
                     self.start(next, 0., self.player.paused)?;
                 } else {
                     self.db.current = Some(next);

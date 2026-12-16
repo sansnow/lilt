@@ -1,6 +1,6 @@
 # Lilt
 
-Lilt is a music player for the Linux terminal. Browse cover art, organize playlists and play local music with mpv. Search YouTube and queue downloads while listening. Local playback works offline and needs no MPD setup.
+Lilt is a music player for the Linux terminal. Browse cover art, organize playlists and play local music with mpv. Stream YouTube songs directly or queue downloads while listening. Local playback works offline and needs no MPD setup.
 
 ## First listen
 
@@ -90,7 +90,7 @@ Click **Download lyrics** or press **d** in Lyrics or Now Playing. Lilt looks fo
 
 For missing or misleading tags, enter `:lyrics Artist - Title` with the correct credit. If a synced file already exists, a successful timed correction goes into `Song.lilt.lrc`. Lilt reads that file first. Move it aside to restore your original or try another correction. Pressing **d** with plain lyrics already present looks for a timed upgrade.
 
-Lilt saves word or line timing in `Song.lrc`, or plain lyrics in `Song.txt`, beside the audio file. It keeps existing files intact. Lyrics appear immediately for the current song and load offline next time. If you skip during a lookup, the download stays with the original song. Click a timed line to seek, or use **j** and **k** to select one and **Enter** to jump. **Esc** resumes following playback after manual scrolling. Press **9** again or **Esc** while following playback to return to the previous view.
+For streams, lyrics stay in memory for the current song. For local music, Lilt saves word or line timing in `Song.lrc`, or plain lyrics in `Song.txt`, beside the audio file. It keeps existing files intact. Lyrics appear immediately for the current song and load offline next time. If you skip during a lookup, the download stays with the original song. Click a timed line to seek, or use **j** and **k** to select one and **Enter** to jump. **Esc** resumes following playback after manual scrolling. Press **9** again or **Esc** while following playback to return to the previous view.
 
 ## Discord Rich Presence
 
@@ -132,12 +132,14 @@ accent = "#B5DFF2"
 playing = "#ABD8A9"
 ```
 
-## YouTube and Downloads
+## YouTube streaming and downloads
 
-Press **Y** to search for the playing artist and title. Select the recording you want and press **Enter** to download it. Press **D** for progress.
+Press **y** to search or **Y** to look up the current artist and title. Press **Enter** on a song to stream it straight away. Lilt keeps playing the previous song while yt-dlp finds the audio. Press **Esc** in the results to cancel. Once ready, the stream plays next in the current queue and the rest of the queue follows it.
+
+Use **e** to append a stream or **E** to queue it immediately after the current song. Streams can share a queue with local tracks. Lilt remembers public watch links and song details, resolves a fresh address when you play each stream, and buffers audio in memory. Streaming uses mpv and yt-dlp, requires a connection and creates no music file or download job. Use **d** to keep a local copy.
 
 1. Press **y** and enter a song name, artist or YouTube URL. Use **/** for another search. A URL containing `list=` opens that playlist.
-2. Switch between **Songs** and **Playlists** with ← and →. Press **Enter** on a song to start downloading, or on a playlist to browse the tracks.
+2. Switch between **Songs** and **Playlists** with ← and →. Click a song or press **Enter** to listen. Open a playlist the same way to browse its tracks.
 3. Press **d** on a song or a playlist to download it. Inside a playlist, **d** downloads the selected song and **A** queues the whole playlist. Confirm a full playlist with **Enter**. **Esc** goes back.
 4. Press **D** to check **Activity**. Select a song or playlist and use **P** (Shift+P) to pause, resume or retry the selection. **x** cancels unfinished work. **Enter** on an unfinished song also toggles pause or retries a failed download. Use **Enter** to play a completed song or open the local playlist. Press **→** for **Installed**, which includes all indexed local music. Use **/** to filter it and **←** to return.
 
@@ -228,4 +230,4 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 ```
 
-Tests create temporary audio files and use mpv's null output. The Discord tests use a private simulated client. The live lyrics test is opt-in with `cargo test --locked -- --ignored`. The suite never plays sound, changes your collection or publishes to your profile.
+Tests create temporary audio files and use mpv's null output. The Discord tests use a private simulated client. The live YouTube and lyrics tests are opt-in with `cargo test --locked -- --ignored`. The suite never plays sound, changes your collection or publishes to your profile.

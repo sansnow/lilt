@@ -85,7 +85,15 @@ impl App {
                     self.caption_line = 0;
                 }
                 let title = self.db.track(&job.path).map_or("", display_title);
-                self.message(format!("{kind} lyrics saved  ·  {title}"));
+                let status = if crate::online::video_id(&job.path).is_some() {
+                    if self.media.path.as_ref() != Some(&job.path) {
+                        return;
+                    }
+                    "loaded"
+                } else {
+                    "saved"
+                };
+                self.message(format!("{kind} lyrics {status}  ·  {title}"));
             }
             Err(error) => self.message(error.to_string()),
         }
@@ -114,7 +122,8 @@ impl Query {
             .unwrap_or_default()
             .trim();
         // Folder names are a display fallback in the library, not album tags.
-        let album = if track.album == "Unknown album"
+        let album = if crate::online::video_id(path).is_some()
+            || track.album == "Unknown album"
             || track.album.to_ascii_lowercase().starts_with("mix - ")
             || path
                 .parent()
@@ -231,6 +240,9 @@ fn has_lrc(path: &Path) -> bool {
 }
 
 fn fetch(query: Query, path: &Path, manual: bool) -> Result<Lyrics> {
+    if crate::online::video_id(path).is_some() {
+        return Ok(Lyrics::parse(&providers::fetch(&query, false)?));
+    }
     ensure!(
         !path.with_extension("lilt.lrc").exists(),
         "Existing Lilt lyrics kept"

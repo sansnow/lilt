@@ -56,7 +56,8 @@ Press 6 for playlists and automatic artist and album mixes. Use o for Random.
 In Now Playing, c swaps the cover for lyrics, w switches visualizers, W expands them and M follows desktop audio.
 Press d in Now Playing or Lyrics (9 or Ctrl+L) to fetch lyrics.
 Press y to search YouTube, Y to find the playing song, D for downloads or ? for help.
-Playback requires mpv. YouTube downloads use yt-dlp, FFmpeg and Node.js.";
+On YouTube, Enter streams a song, e queues it, E plays it next and d downloads it.
+Playback requires mpv. YouTube features use yt-dlp, FFmpeg and Node.js.";
 
 enum Command {
     Open,
@@ -155,6 +156,7 @@ fn run(app: &mut App, path: &Path) -> Result<()> {
                 && !app.player.paused
                 && saved.elapsed() >= Duration::from_secs(15))
         {
+            app.db.prune_streams();
             if let Err(e) = app.db.save(path) {
                 app.message(format!("Cannot save library  ·  {e}"));
             }
@@ -168,7 +170,7 @@ fn run(app: &mut App, path: &Path) -> Result<()> {
             17
         } else if app.player.active && !app.player.paused {
             40
-        } else if app.scanning() || ui.loading(app) {
+        } else if app.scanning() || ui.loading(app) || app.resolver.is_some() || app.mix.is_some() {
             30
         } else {
             100
@@ -265,6 +267,7 @@ fn main() -> Result<()> {
         Command::Paths(paths, _) => app.scan(paths, AfterScan::Play)?,
     }
     let result = run(&mut app, &path);
+    app.db.prune_streams();
     app.db.save(&path)?;
     result
 }

@@ -475,9 +475,15 @@ impl Ui {
             ]);
         } else if tab == Tab::YouTube {
             hints.push(("/", "Search", Char('/')));
+            if app.search.opened.is_some() || !app.search.in_lists {
+                hints.extend([
+                    ("Enter", "Stream", KeyCode::Enter),
+                    ("d", "Download", Char('d')),
+                    ("e", "Enqueue", Char('e')),
+                ]);
+            }
             if app.search.opened.is_some() {
                 hints.extend([
-                    ("d", "Download song", Char('d')),
                     ("A", "Get playlist", Char('A')),
                     ("Esc", "Back", KeyCode::Esc),
                 ]);
@@ -493,8 +499,8 @@ impl Ui {
                 ));
                 if app.search.in_lists {
                     hints.push(("Enter", "Browse", KeyCode::Enter));
+                    hints.push(("d", "Download", Char('d')));
                 }
-                hints.push(("d", "Download", Char('d')));
             }
             hints.push(("D", "Downloads", Char('D')));
         } else if tab == Tab::Downloads && !app.transfers.installed {

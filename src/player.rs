@@ -1,3 +1,4 @@
+mod meter;
 use std::{
     io::{BufRead, BufReader, Write},
     net::Shutdown,
@@ -22,6 +23,7 @@ pub enum Event {
 
 pub struct Player {
     child: Child,
+    meter: meter::Meter,
     socket: UnixStream,
     messages: Receiver<Value>,
     generation: u64,
@@ -56,9 +58,9 @@ impl Player {
         } else if let Ok(ao) = std::env::var("LILT_AO") {
             cmd.arg(format!("--ao={ao}"));
         }
-        let child = cmd
+        let mut child = cmd
             .stdin(OwnedFd::from(child_fd))
-            .stdout(Stdio::null())
+            .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()
             .context("Unable to start mpv. Install mpv to play music")?;
@@ -75,6 +77,7 @@ impl Player {
             let _ = tx.send(Value::Null);
         });
         let mut player = Self {
+            meter: meter::Meter::new(child.stdout.take().unwrap()),
             child,
             socket,
             messages,
@@ -97,9 +100,28 @@ impl Player {
     }
 
     pub fn play(&mut self, path: &Path, start: f64, paused: bool) -> Result<()> {
+        self.load(path, start, paused, false)
+    }
+
+    pub fn stream(&mut self, url: &str, start: f64, paused: bool) -> Result<()> {
+        self.load(Path::new(url), start, paused, true)
+    }
+
+    pub fn frame(&self, position: f64) -> Option<&crate::media::Analysis> {
+        self.meter.frame(position)
+    }
+
+    fn load(&mut self, path: &Path, start: f64, paused: bool, stream: bool) -> Result<()> {
+        self.meter.clear();
+        let mut options = json!({"start":format!("{start:.3}")});
+        if stream {
+            options["af"] = json!(meter::FILTER);
+            options["cache-on-disk"] = json!("no");
+            options["network-timeout"] = json!("14");
+        }
         self.generation += 1;
         let message = json!({
-            "command": ["loadfile",path,"replace",-1,{"start":format!("{start:.3}")}],
+            "command": ["loadfile",path,"replace",-1,options],
             "request_id": self.generation
         });
         self.set_pause(paused)?;
@@ -143,6 +165,7 @@ impl Player {
     }
 
     pub fn poll(&mut self) -> Option<Event> {
+        self.meter.poll();
         while let Ok(msg) = self.messages.try_recv() {
             if msg.is_null() {
                 return Some(Event::Disconnected);

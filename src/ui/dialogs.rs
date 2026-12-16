@@ -76,7 +76,8 @@ pub(super) const HELP: &[(&str, &str)] = &[
     ("T", "Toggle thumbnails"),
     ("v t", "Visualizer / themes"),
     ("y D", "YouTube / downloads"),
-    ("d A", "Get song / playlist"),
+    ("Enter", "Stream YouTube song"),
+    ("d A", "Download song / playlist"),
     ("P x", "Downloads · pause / cancel"),
     ("Enter", "Open, play or retry transfer"),
     (":clearsearches", "Clear recent searches"),
@@ -476,12 +477,16 @@ impl Ui {
                     ("Duration", duration(song.seconds.round())),
                     (
                         "Format",
-                        format!(
-                            "{}  ·  {} Hz  ·  {} kbps",
-                            library::extension(path).to_uppercase(),
-                            song.hz,
-                            song.kbps
-                        ),
+                        if crate::online::video_id(path).is_some() {
+                            "YouTube stream".into()
+                        } else {
+                            format!(
+                                "{}  ·  {} Hz  ·  {} kbps",
+                                library::extension(path).to_uppercase(),
+                                song.hz,
+                                song.kbps
+                            )
+                        },
                     ),
                 ];
                 for (i, (name, value)) in fields.iter().enumerate().take((r.height - 2) as usize) {

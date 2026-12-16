@@ -128,7 +128,7 @@ impl Motion {
         let frame = if let Some(monitor) = &app.monitor {
             monitor.frame()
         } else if playing {
-            app.media.frame(pos)
+            app.analysis(pos)
         } else {
             return;
         };

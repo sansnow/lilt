@@ -144,8 +144,23 @@ impl Ui {
                 .iter()
                 .find(|j| j.entry.id == item.id && j.entry.playlist == item.playlist);
             let offset = self.thumbnail(f, app, area, source(app, item, job), t);
-            let status = job
-                .map(|j| match j.state {
+            let status = if !item.playlist && app.resolver.as_ref().is_some_and(|s| s.id == item.id)
+            {
+                "Opening…"
+            } else if !item.playlist
+                && app
+                    .db
+                    .current_path()
+                    .and_then(|p| crate::online::video_id(p))
+                    == Some(&item.id)
+            {
+                if app.player.active && !app.player.paused {
+                    "▶ Playing"
+                } else {
+                    "Ⅱ Paused"
+                }
+            } else {
+                job.map(|j| match j.state {
                     State::Playlist(_, n) if j.installed_count(&app.db.jobs) < n => "In Downloads",
                     State::Installed(_) | State::Playlist(..) => "✓ Saved",
                     State::Queued => "Queued",
@@ -153,7 +168,8 @@ impl Ui {
                     State::Failed(_) => "Failed",
                     State::Cancelled => "",
                 })
-                .unwrap_or("");
+                .unwrap_or("")
+            };
             let meta = if !status.is_empty() {
                 status.into()
             } else if item.duration > 0 {

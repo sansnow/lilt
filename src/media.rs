@@ -16,6 +16,7 @@ use crate::library::clean;
 mod monitor;
 mod signal;
 pub use monitor::Monitor;
+pub(crate) use signal::Dynamics;
 pub use signal::{Analysis, BANDS, TRACE};
 use signal::{Analyzer, HOP, RATE, Samples};
 const WINDOW: f64 = 1200.;
@@ -176,6 +177,12 @@ pub struct Media {
 
 impl Media {
     pub fn follow(&mut self, path: Option<&PathBuf>, enabled: bool, position: f64) -> bool {
+        // Streams get their analysis directly from mpv. Keep the active
+        // thumbnail and in-memory lyrics when toggling the visualizer.
+        if self.path.as_ref() == path && path.is_some_and(|p| crate::online::video_id(p).is_some())
+        {
+            return false;
+        }
         if self.path.as_ref() == path
             && self.enabled == enabled
             && (!enabled || (self.start..self.start + WINDOW).contains(&position))
@@ -202,7 +209,10 @@ impl Media {
             let (enabled, start) = (self.enabled, self.start);
             thread::spawn(move || {
                 let (art, lyrics) = assets(&path);
-                if tx.send(Update::Art(art, lyrics)).is_ok() && enabled {
+                if tx.send(Update::Art(art, lyrics)).is_ok()
+                    && enabled
+                    && crate::online::video_id(&path).is_none()
+                {
                     analyze(&path, start, &tx);
                     let _ = tx.send(Update::Complete);
                 }
@@ -245,6 +255,12 @@ pub(crate) fn decode(bytes: &[u8]) -> Option<DynamicImage> {
 }
 
 pub(crate) fn assets(path: &Path) -> (DynamicImage, Lyrics) {
+    if let Some(id) = crate::online::video_id(path) {
+        let cover = crate::online::thumbnail(id)
+            .map(|img| fit_art(trim_bars(img)))
+            .unwrap_or_else(sleeve);
+        return (cover, Lyrics::default());
+    }
     let file = lofty::read_from_path(path).ok();
     let mut art = None;
     let mut words = ["lilt.lrc", "lrc", "LRC", "txt", "TXT"]

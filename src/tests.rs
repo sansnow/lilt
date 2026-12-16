@@ -1217,3 +1217,128 @@ fn automatic_playlists_play_and_copy_but_never_edit_a_saved_playlist() {
         Some("Artist mixes")
     );
 }
+
+#[test]
+fn stream_meter_tracks_playback_time_and_ignores_mute() {
+    let (_dir, db) = library();
+    let mut player = Player::new(0).unwrap();
+    player.mute().unwrap();
+    let song = db.tracks.keys().next().unwrap();
+    // Exercise the exact network audio filter with a deterministic PCM source.
+    player.stream(song.to_str().unwrap(), 0., false).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline {
+        match player.poll() {
+            Some(Event::Position(t)) if t > 0.12 => {
+                if let Some(f) = player.frame(t) {
+                    assert!(f.mids > f.bass && f.level > 0.005);
+                    return;
+                }
+            }
+            Some(Event::End | Event::Failed(_) | Event::Disconnected) => break,
+            _ => thread::sleep(Duration::from_millis(5)),
+        }
+    }
+    panic!("Expected timestamped pre-volume spectrum from mpv");
+}
+
+#[test]
+#[ignore = "Live YouTube search, audio streaming via yt-dlp"]
+fn youtube_search_and_stream() {
+    let mut app = App::new(Library::default()).unwrap();
+    app.view.switch(Tab::YouTube, &app.db);
+    app.search
+        .start("Kevin MacLeod Monkeys Spinning Monkeys")
+        .unwrap();
+    let end = Instant::now() + Duration::from_secs(45);
+    while app.search.songs.loading() && app.search.songs.entries.is_empty() && Instant::now() < end
+    {
+        app.search.poll();
+        thread::sleep(Duration::from_millis(30));
+    }
+    assert!(
+        !app.search.songs.entries.is_empty(),
+        "{:?}",
+        app.search.songs.error
+    );
+    key(&mut app, Enter);
+    assert!(app.resolver.is_some());
+    while (app.resolver.is_some() || app.player.active) && Instant::now() < end {
+        app.poll().unwrap();
+        if app.db.position > 0.25
+            && app
+                .analysis(app.visual_time())
+                .is_some_and(|f| f.level > 0.001)
+        {
+            break;
+        }
+        thread::sleep(Duration::from_millis(15));
+    }
+    assert!(
+        app.db.position > 0.2 && app.analysis(app.visual_time()).is_some(),
+        "No stream audio at {}: {:?}",
+        app.db.position,
+        app.notice
+    );
+    let track = app.db.current_path().unwrap().clone();
+    assert!(crate::online::video_id(&track).is_some());
+    assert!(app.db.jobs.is_empty() && app.db.tracks.is_empty());
+    assert!(app.player.active);
+    assert!(
+        !serde_json::to_string(&app.db)
+            .unwrap()
+            .contains("googlevideo.com")
+    );
+    app.seek(12.).unwrap();
+    while Instant::now() < end {
+        app.poll().unwrap();
+        if app.db.position > 12.1 && app.analysis(app.visual_time()).is_some() {
+            return;
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    panic!("Missing audio after seek at {}", app.db.position);
+}
+
+#[test]
+fn a_stream_can_be_enqueued_and_reopened_without_downloading() {
+    let (temp, db) = library();
+    let mut app = App::new(db).unwrap();
+    let local = app.db.tracks.keys().next().unwrap().clone();
+    app.replace_queue(vec![local.clone(), local.clone()], 0)
+        .unwrap();
+    app.view.switch(Tab::YouTube, &app.db);
+    app.search.query = "Test".into();
+    app.search.songs.entries.push(result(false));
+    type_keys(&mut app, "eE");
+    let remote = PathBuf::from("https://www.youtube.com/watch?v=abcd1234567");
+    assert_eq!(
+        app.db.queue,
+        [local.clone(), remote.clone(), local, remote.clone()]
+    );
+    assert!(app.resolver.is_none() && app.db.jobs.is_empty());
+    assert_eq!(app.db.tracks.len(), 3);
+    assert_eq!(app.db.streams.len(), 1);
+    assert_eq!(app.db.current, Some(0));
+    let path = temp.path().join("stream-state.json");
+    app.db.prune_streams();
+    app.db.save(&path).unwrap();
+    let mut db = Library::load(&path).unwrap();
+    assert_eq!(db.track(&remote).unwrap().title, result(false).title);
+    let mut view = Browser::default();
+    view.switch(Tab::Queue, &db);
+    assert_eq!(view.all(), db.queue);
+    db.queue.clear();
+    db.current = None;
+    db.liked.insert(remote.clone());
+    db.prune_streams();
+    view.switch(Tab::Liked, &db);
+    assert_eq!(view.track(), Some(&remote));
+    db.liked.clear();
+    db.prune_streams();
+    assert!(db.streams.is_empty());
+    assert!(app.media.follow(Some(&remote), true, 0.));
+    app.media.lyrics = Lyrics::parse("[00:00]Line one");
+    assert!(!app.media.follow(Some(&remote), false, 5.));
+    assert!(app.media.lyrics.synced);
+}

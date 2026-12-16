@@ -1,4 +1,6 @@
 mod process;
+mod stream;
+pub use stream::{Resolver, video_id};
 mod transfers;
 
 pub use transfers::{Job, State, Transfers, enqueue, enqueue_playlist};
@@ -74,7 +76,7 @@ impl Entry {
         }
     }
 
-    fn url(&self) -> Result<String> {
+    pub(crate) fn url(&self) -> Result<String> {
         if !valid_id(&self.id) {
             bail!("Invalid YouTube ID");
         }
@@ -208,7 +210,8 @@ impl Results {
     pub fn selected(&self) -> Option<&Entry> {
         self.entries.get(self.cursor)
     }
-    fn poll(&mut self) {
+
+    pub(crate) fn poll(&mut self) {
         let Some(proc) = self.process.as_mut() else {
             return;
         };

@@ -89,7 +89,7 @@ impl Desktop {
 
         if app.db.current_path() != self.track.as_ref() {
             self.track = app.db.current_path().cloned();
-            let track = self.track.as_ref().and_then(|p| app.db.tracks.get(p));
+            let track = self.track.as_ref().and_then(|p| app.db.track(p));
             let metadata = track.map_or_else(MediaMetadata::default, |t| MediaMetadata {
                 title: Some(&t.title),
                 artist: Some(&t.artist),

@@ -396,6 +396,12 @@ impl Library {
     }
 
     pub(crate) fn credit(&self, path: &Path) -> &Credit {
+        if crate::online::video_id(path).is_some() {
+            return &self
+                .stream_catalog
+                .get_or_init(|| Catalog::build(&self.streams))
+                .entries[path];
+        }
         &self.catalog().entries[path]
     }
 

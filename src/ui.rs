@@ -405,12 +405,8 @@ impl Ui {
                             if let Some(lists) = kind {
                                 app.search.in_lists = lists;
                             }
-                            let panel = app.search.current();
-                            if panel.cursor == i {
-                                send(app, KeyCode::Enter)?;
-                            } else {
-                                panel.cursor = i;
-                            }
+                            app.search.current().cursor = i;
+                            send(app, KeyCode::Enter)?;
                         }
                         Click::Job(i) => {
                             if app.transfers.cursor == i {
@@ -581,12 +577,16 @@ impl Ui {
                 .unwrap_or_else(|| library::display_title(song)),
             Style::new().fg(t.fg).bold(),
         );
-        let info = format!(
-            "{}   {} kHz   {} kbps",
-            library::extension(path).to_uppercase(),
-            song.hz as f32 / 1000.,
-            song.kbps
-        );
+        let info = if crate::online::video_id(path).is_some() {
+            "YouTube stream".into()
+        } else {
+            format!(
+                "{}   {} kHz   {} kbps",
+                library::extension(path).to_uppercase(),
+                song.hz as f32 / 1000.,
+                song.kbps
+            )
+        };
         put(f, r.x, y + 1, r.width, &info, t.muted);
         if app.db.spectrum && app.db.current.is_some() && r.bottom() >= y + 6 {
             let graph = Rect::new(r.x, y + 3, r.width, (r.bottom() - y - 3).min(9));
@@ -861,7 +861,7 @@ fn tail_clip(s: &str, w: u16) -> String {
 }
 
 fn spectrum(f: &mut Frame, r: Rect, app: &App, t: Theme) {
-    let Some(frame) = app.media.frame(app.visual_time()) else {
+    let Some(frame) = app.analysis(app.visual_time()) else {
         return;
     };
     let blocks = [" ", "▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"];
